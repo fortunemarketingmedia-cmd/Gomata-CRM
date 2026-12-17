@@ -27,20 +27,20 @@ import { api } from '../lib/api';
 import { useToast } from './Toast';
 
 const navGroups = [
-  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard], ['Analytics', '/analytics', BarChart3]] },
+  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard, null], ['Analytics', '/analytics', BarChart3, null]] },
   { label: 'Sales', items: [
-    ['Leads', '/gre', ContactRound],
-    ['Pipeline', '/sales-pipeline', Columns3],
-    ['Follow-ups', '/follow-ups', CalendarClock],
-    ['Calendar', '/calendar', CalendarDays]
+    ['Leads', '/gre', ContactRound, null],
+    ['Pipeline', '/sales-pipeline', Columns3, null],
+    ['Follow-ups', '/follow-ups', CalendarClock, null],
+    ['Calendar', '/calendar', CalendarDays, null]
   ] },
   { label: 'Growth', items: [
-    ['Campaigns', '/campaigns', Target],
-    ['Channel Partners', '/channel-partners', UsersRound]
+    ['Campaigns', '/campaigns', Target, 'campaigns.view'],
+    ['Channel Partners', '/channel-partners', UsersRound, 'partners.view']
   ] },
   { label: 'Operations', items: [
-    ['Site Visits', '/site-visits', MapPin],
-    ['Inventory', '/inventory', Building2]
+    ['Site Visits', '/site-visits', MapPin, null],
+    ['Inventory', '/inventory', Building2, null]
   ] }
 ] as const;
 
@@ -60,7 +60,7 @@ const titles: Record<string, [string, string]> = {
 };
 
 export function AppShell() {
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const [userMenu, setUserMenu] = useState(false);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(
@@ -133,11 +133,11 @@ export function AppShell() {
 
 
         <div className="sidebar-scroll">
-          {navGroups.map(group => (
+          {navGroups.filter(group => group.items.some(item => !item[3] || can(item[3]))).map(group => (
             <div className="nav-group" key={group.label}>
               <div className="module-label">{group.label}</div>
               <nav>
-                {group.items.map(([label, to, Icon]) => (
+                {group.items.filter(item => !item[3] || can(item[3])).map(([label, to, Icon]) => (
                   <NavLink title={collapsed ? label : undefined} key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}>
                     <Icon />
                     <span>{label}</span>

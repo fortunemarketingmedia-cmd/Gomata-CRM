@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './components/Toast';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { LeadDetailPage } from './pages/LeadDetailPage';
@@ -41,6 +42,12 @@ function Protected() {
   return user ? <AppShell /> : <Navigate to="/login" replace />;
 }
 
+/** Sends staff away from a page their role cannot use; the API refuses the data regardless. */
+function RequirePermission({ permission, children }: { permission: string; children: React.ReactElement }) {
+  const { can } = useAuth();
+  return can(permission) ? children : <Navigate to="/" replace />;
+}
+
 function LoginRoute() {
   const { user, loading } = useAuth();
   if (loading)
@@ -67,6 +74,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/qr-lead" element={<PublicLeadFormPage />} />
             <Route path="/lead-capture" element={<PublicLeadFormPage />} />
             <Route path="/lead-form" element={<PublicLeadFormPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Protected CRM routes */}
             <Route element={<Protected />}>
@@ -79,9 +87,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
               <Route path="inventory" element={<InventoryPage />} />
               <Route path="inventory/plots/:id" element={<PlotDetailPage />} />
               <Route path="inventory/bookings/:id" element={<BookingDetailPage />} />
-              <Route path="campaigns" element={<CampaignsPage />} />
+              <Route path="campaigns" element={<RequirePermission permission="campaigns.view"><CampaignsPage /></RequirePermission>} />
               <Route path="site-visits" element={<SiteVisitsPage />} />
-              <Route path="channel-partners" element={<ChannelPartnersPage />} />
+              <Route path="channel-partners" element={<RequirePermission permission="partners.view"><ChannelPartnersPage /></RequirePermission>} />
               <Route path="analytics" element={<AnalyticsPage />} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="settings" element={<SettingsPage />} />

@@ -1,38 +1,42 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, BellRing, Save, CircleUserRound, LogOut, SlidersHorizontal, LayoutDashboard, DatabaseBackup, ArrowRight, QrCode, Download, Upload, FileSpreadsheet, AlertCircle, CheckCircle2, Link2 } from '../icons';
+import { Building2, BellRing, Save, CircleUserRound, LogOut, SlidersHorizontal, LayoutDashboard, DatabaseBackup, ArrowRight, QrCode, Download, Upload, FileSpreadsheet, AlertCircle, CheckCircle2, Link2, UsersRound, History } from '../icons';
 import { api, fmtDateTime } from '../lib/api';
 import type { Lead } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/Toast';
 import { QRCodeModal } from '../components/QRCodeModal';
+import { StaffPanel, AuditLogPanel, ChangePasswordPanel } from '../components/StaffSettings';
 
 const roleName:Record<string,string>={ADMIN:'Administrator',MANAGER:'Manager',GRE_EXECUTIVE:'GRE Executive',SALES_EXECUTIVE:'Sales Executive'};
 const initial={company_name:'Gomata Vision LLP',reminder_minutes:15,task_reminder_minutes:30,meeting_reminder_minutes:60,lead_response_sla_minutes:30,partner_lead_lock_days:60,default_area_unit:'SQ_FT',default_max_investors:1,default_token_percent:5,default_lead_type:'WARM',default_lead_source:'WALK_IN',default_workflow_status:'NEW',allow_backdated_entries:true,show_overdue_banner:true,dashboard_recent_limit:7};
-type Section='workspace'|'leads'|'followups'|'inventory'|'integrations'|'dashboard'|'data'|'account';
+type Section='workspace'|'leads'|'followups'|'inventory'|'integrations'|'staff'|'audit'|'dashboard'|'data'|'account';
 
-const sections:[Section,string,string,typeof Building2][]=[
+/** Sections with a permission are only listed for roles that hold it. */
+const sections:[Section,string,string,typeof Building2,string?][]=[
   ['workspace','Workspace','Organisation and timezone',Building2],
   ['leads','Lead capture','Defaults and CRM sequence',SlidersHorizontal],
   ['followups','Follow-ups','Reminder preferences',BellRing],
   ['inventory','Plot inventory','Pricing and allocation defaults',Building2],
-  ['integrations','Integrations','Lead sources and secure webhooks',Link2],
+  ['integrations','Integrations','Lead sources and secure webhooks',Link2,'integrations.manage'],
+  ['staff','Staff & access','Accounts, roles and projects',UsersRound,'staff.view'],
+  ['audit','Audit log','Sensitive activity history',History,'audit.view'],
   ['dashboard','Dashboard','Operational display',LayoutDashboard],
   ['data','Data & QR','Import, export and public form',DatabaseBackup],
   ['account','Account','Profile and access',CircleUserRound]
 ];
 
 export function SettingsPage(){
-  const{user,logout}=useAuth();const nav=useNavigate();const[form,setForm]=useState(initial);const[active,setActive]=useState<Section>('workspace');const[busy,setBusy]=useState(false);const[showQr,setShowQr]=useState(false);const toast=useToast();const canManage=user?.role==='ADMIN'||user?.role==='MANAGER';
+  const{user,logout,can}=useAuth();const visibleSections=sections.filter(section=>!section[4]||can(section[4]));const nav=useNavigate();const[form,setForm]=useState(initial);const[active,setActive]=useState<Section>('workspace');const[busy,setBusy]=useState(false);const[showQr,setShowQr]=useState(false);const toast=useToast();const canManage=user?.role==='ADMIN'||user?.role==='MANAGER';
   useEffect(()=>{void api<{settings:Record<string,string>}>('/settings').then(r=>setForm({company_name:r.settings.company_name||initial.company_name,reminder_minutes:Number(r.settings.reminder_minutes||15),task_reminder_minutes:Number(r.settings.task_reminder_minutes||30),meeting_reminder_minutes:Number(r.settings.meeting_reminder_minutes||60),lead_response_sla_minutes:Number(r.settings.lead_response_sla_minutes||30),partner_lead_lock_days:Number(r.settings.partner_lead_lock_days||60),default_area_unit:r.settings.default_area_unit||'SQ_FT',default_max_investors:Number(r.settings.default_max_investors||1),default_token_percent:Number(r.settings.default_token_percent||5),default_lead_type:r.settings.default_lead_type||'WARM',default_lead_source:r.settings.default_lead_source||'WALK_IN',default_workflow_status:r.settings.default_workflow_status||'NEW',allow_backdated_entries:r.settings.allow_backdated_entries!=='false',show_overdue_banner:r.settings.show_overdue_banner!=='false',dashboard_recent_limit:Number(r.settings.dashboard_recent_limit||7)}))},[]);
   const set=(key:keyof typeof initial,value:string|number|boolean)=>setForm(current=>({...current,[key]:value}));
   const save=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{await api('/settings',{method:'PATCH',body:JSON.stringify(form)});toast.show('CRM settings saved')}catch(e:any){toast.show(e.message,'error')}finally{setBusy(false)}};
   const signout=async()=>{await logout();nav('/login')};
-  return <><div className="page-heading"><div><span className="eyebrow">CRM CONFIGURATION</span><h1>Settings</h1><p>Manage workspace, lead workflow, reminders, integrations, data tools and account access.</p></div>{canManage&&!['data','account','integrations'].includes(active)&&<button className="primary" form="crm-settings" disabled={busy}><Save/>{busy?'Saving…':'Save changes'}</button>}</div>
+  return <><div className="page-heading"><div><span className="eyebrow">CRM CONFIGURATION</span><h1>Settings</h1><p>Manage workspace, lead workflow, reminders, integrations, data tools and account access.</p></div>{canManage&&!['data','account','integrations','staff','audit'].includes(active)&&<button className="primary" form="crm-settings" disabled={busy}><Save/>{busy?'Saving…':'Save changes'}</button>}</div>
     <div className="crm-settings-layout">
       <nav className="card settings-nav" aria-label="CRM settings sections">
         <div className="settings-nav-heading"><strong>Configuration</strong><span>Choose a section to edit</span></div>
-        {sections.map(([id,title,description,Icon],index)=><button type="button" key={id} className={active===id?'active':''} onClick={()=>setActive(id)} aria-current={active===id?'page':undefined}><b>{index+1}</b><Icon/><span><strong>{title}</strong><small>{description}</small></span><ArrowRight/></button>)}
+        {visibleSections.map(([id,title,description,Icon],index)=><button type="button" key={id} className={active===id?'active':''} onClick={()=>setActive(id)} aria-current={active===id?'page':undefined}><b>{index+1}</b><Icon/><span><strong>{title}</strong><small>{description}</small></span><ArrowRight/></button>)}
       </nav>
 
       <form id="crm-settings" className="card settings-panel" onSubmit={save}>
@@ -44,13 +48,17 @@ export function SettingsPage(){
 
         {active==='inventory'&&<SettingPanel icon={<Building2/>} title="Plot inventory defaults" description="Defaults used while creating plots and onboarding investors.">{canManage?<><div className="form-grid three"><label>Default area unit<select value={form.default_area_unit} onChange={e=>set('default_area_unit',e.target.value)}><option value="SQ_FT">Square feet</option><option value="SQ_M">Square metre</option><option value="SQ_YD">Square yard</option><option value="ACRE">Acre</option></select></label><label>Default investor slots<input type="number" min="1" max="100" value={form.default_max_investors} onChange={e=>set('default_max_investors',Number(e.target.value))}/></label><label>Suggested token percentage<input type="number" min="0" max="100" step="0.1" value={form.default_token_percent} onChange={e=>set('default_token_percent',Number(e.target.value))}/><small>Used as a pricing guideline.</small></label></div><div className="workflow-setting"><strong>Post-close process</strong><p>Closed Won → Plot allocation → Token → KYC → Agreement → Collections → Registration → Possession</p></div></>:<ReadOnly/>}</SettingPanel>}
 
-        {active==='integrations'&&<SettingPanel icon={<Link2/>} title="Lead source integrations" description="Securely connect advertising, website and messaging platforms."><IntegrationsPanel/></SettingPanel>}
+        {active==='staff'&&can('staff.view')&&<SettingPanel icon={<UsersRound/>} title="Staff & access" description="Create staff accounts, assign roles and project access, and revoke access."><StaffPanel/></SettingPanel>}
+
+        {active==='audit'&&can('audit.view')&&<SettingPanel icon={<History/>} title="Audit log" description="Sign-ins, permission changes, KYC, booking and payment activity."><AuditLogPanel/></SettingPanel>}
+
+        {active==='integrations'&&can('integrations.manage')&&<SettingPanel icon={<Link2/>} title="Lead source integrations" description="Securely connect advertising, website and messaging platforms."><IntegrationsPanel/></SettingPanel>}
 
         {active==='dashboard'&&<SettingPanel icon={<LayoutDashboard/>} title="Dashboard" description="Choose how much recent operational information is shown.">{canManage?<label>Recent leads to display<input type="number" min="3" max="20" value={form.dashboard_recent_limit} onChange={e=>set('dashboard_recent_limit',Number(e.target.value))}/><small>Choose between 3 and 20 records.</small></label>:<ReadOnly/>}</SettingPanel>}
 
         {active==='data'&&<SettingPanel icon={<DatabaseBackup/>} title="Data & QR" description="Import, export and manage public lead capture without leaving Settings."><SettingsDataTools canImport={canManage}/><div className="settings-tool-list single"><button type="button" onClick={()=>setShowQr(true)}><QrCode/><span><strong>QR lead form</strong><small>View, copy or print the public form QR code and link.</small></span><ArrowRight/></button></div></SettingPanel>}
 
-        {active==='account'&&<SettingPanel icon={<CircleUserRound/>} title="Account" description="Your signed-in CRM identity and role."><div className="account-setting"><CircleUserRound/><div><strong>{user?.name}</strong><span>{user?.email}</span><small>{roleName[user?.role||'']||'CRM User'}</small></div></div><button type="button" className="secondary danger-text" onClick={signout}><LogOut/>Log out</button></SettingPanel>}
+        {active==='account'&&<SettingPanel icon={<CircleUserRound/>} title="Account" description="Your signed-in CRM identity and role."><div className="account-setting"><CircleUserRound/><div><strong>{user?.name}</strong><span>{user?.email}</span><small>{roleName[user?.role||'']||'CRM User'}</small></div></div><ChangePasswordPanel/><button type="button" className="secondary danger-text" onClick={signout}><LogOut/>Log out</button></SettingPanel>}
       </form>
     </div>
     {showQr&&<QRCodeModal onClose={()=>setShowQr(false)}/>} 

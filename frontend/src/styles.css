@@ -5583,3 +5583,16 @@ tbody tr:hover { background: #fafafa; }
 .brand-name { display: grid; line-height: 1.2; }
 .brand-name strong { color: var(--text-primary); font-size: 17px; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-name small { color: var(--text-subtle); font-size: 12.5px; font-weight: 400; letter-spacing: 0; }
+
+/* Phase 1: staff administration, audit log and account security */
+.staff-admin-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 14px; }
+.staff-admin-head p { margin: 0; color: var(--text-secondary); }
+.staff-admin td small, .audit-log td small { display: block; color: var(--text-muted); }
+.audit-log .form-grid { margin-bottom: 14px; }
+.audit-details { max-width: 420px; white-space: normal; word-break: break-word; }
+.audit-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.audit-pager div { display: flex; gap: 8px; }
+.change-password { margin: 18px 0; padding-top: 16px; border-top: 1px solid var(--border-color); }
+.change-password h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.change-password h4 svg { width: 16px; height: 16px; }
+.change-password .form-grid { margin-bottom: 12px; }

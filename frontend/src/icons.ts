@@ -82,3 +82,6 @@ export { default as ChevronsUpDown } from 'lucide-react/dist/esm/icons/chevrons-
 export { default as Calendar } from 'lucide-react/dist/esm/icons/calendar.js';
 export { default as Layers } from 'lucide-react/dist/esm/icons/layers.js';
 export { default as WandSparkles } from 'lucide-react/dist/esm/icons/wand-sparkles.js';
+export { default as KeyRound } from 'lucide-react/dist/esm/icons/key-round.js';
+export { default as UserX } from 'lucide-react/dist/esm/icons/user-x.js';
+export { default as ShieldCheck } from 'lucide-react/dist/esm/icons/shield-check.js';
