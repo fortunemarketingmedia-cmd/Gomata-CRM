@@ -143,7 +143,7 @@ function registerAccountRoutes(app: Express, db: Db, limiters: Limiters, kind: A
     res.json({ message });
   }));
 
-  app.get(`${base}/reset-password/validate`, limiters.passwordReset, asyncRoute(async (req, res) => {
+  app.get(`${base}/reset-password/validate`, limiters.resetToken, asyncRoute(async (req, res) => {
     const token = typeof req.query.token === 'string' ? req.query.token : '';
     const row = token ? (await db.query<{ purpose: string; name: string }>(
       `SELECT t.purpose,a.name FROM password_reset_tokens t JOIN ${meta.table} a ON a.id=t.${meta.tokenColumn}
@@ -152,7 +152,7 @@ function registerAccountRoutes(app: Express, db: Db, limiters: Limiters, kind: A
     res.json(row ? { valid: true, purpose: row.purpose, name: row.name } : { valid: false });
   }));
 
-  app.post(`${base}/reset-password`, limiters.passwordReset, asyncRoute(async (req, res) => {
+  app.post(`${base}/reset-password`, limiters.resetToken, asyncRoute(async (req, res) => {
     const input = parse(resetSchema, req.body);
     await transaction(db, async client => {
       const row = (await client.query<{ id: number; account_id: number; purpose: string }>(

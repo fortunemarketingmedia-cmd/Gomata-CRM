@@ -12,7 +12,8 @@ type Props = {
 
 /** Sets a new password from a single-use reset or account-setup link. */
 export function ResetPasswordPage({ authBase = '/auth', token: given, onDone }: Props) {
-  const token = given ?? new URLSearchParams(window.location.search).get('token') ?? '';
+  // Read once: the token is removed from the address bar right after the first render.
+  const [token] = useState(() => given ?? new URLSearchParams(window.location.search).get('token') ?? '');
   const [state, setState] = useState<'checking' | 'valid' | 'invalid' | 'done'>('checking');
   const [info, setInfo] = useState<{ purpose?: string; name?: string }>({});
   const [password, setPassword] = useState('');

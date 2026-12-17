@@ -99,7 +99,10 @@ export const rateLimiters = () => ({
   /** Every API call, per IP: generous enough for the polling UI, stops scraping and floods. */
   api: limiter(15, Number(process.env.RATE_LIMIT_API_PER_15_MIN || 3000), 'Too many requests. Please slow down and try again shortly.'),
   login: limiter(15, 10, 'Too many sign-in attempts. Please wait 15 minutes and try again.'),
+  /** Reset e-mails: few per hour, so the form cannot be used to flood an inbox. */
   passwordReset: limiter(60, 5, 'Too many password reset requests. Please try again later.'),
+  /** Opening and submitting a reset link. Tokens are 256-bit random values, so this only caps abuse. */
+  resetToken: limiter(15, 30, 'Too many attempts with reset links. Please try again later.'),
   publicCapture: limiter(15, 40, 'Too many submissions from this device. Please try again later.'),
   webhook: limiter(1, 120, 'Too many webhook calls.')
 });

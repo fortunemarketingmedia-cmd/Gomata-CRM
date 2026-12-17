@@ -22,7 +22,7 @@ function Dialog({ title, eyebrow, onClose, children }: { title: string; eyebrow:
     <div className="modal-layer" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X /></button></div>
-        {children}
+        <div className="modal-body">{children}</div>
       </div>
     </div>,
     document.body

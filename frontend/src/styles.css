@@ -5596,3 +5596,6 @@ tbody tr:hover { background: #fafafa; }
 .change-password h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .change-password h4 svg { width: 16px; height: 16px; }
 .change-password .form-grid { margin-bottom: 12px; }
+.modal .modal-body { display: grid; gap: 14px; padding: 16px 28px 28px; }
+.modal .modal-body p { margin: 0; }
+@media (max-width: 640px) { .modal .modal-body { padding: 14px 20px 20px; } }
