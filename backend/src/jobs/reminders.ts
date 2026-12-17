@@ -1,4 +1,18 @@
-import type { Db } from './db.js';
+import type { Db } from '../db.js';
+import { transaction } from '../db.js';
+import { config } from '../config.js';
+import { errorFields, logger } from '../logger.js';
+
+/** Advisory lock shared by every app instance so only one runs the global sweep at a time. */
+const REMINDER_LOCK_KEY = 72_031_002;
+
+/**
+ * Creates due reminder notifications (follow-ups/visits, lead response SLA,
+ * payment milestones, calendar items). Every insert is idempotent thanks to
+ * unique indexes on notifications, so overlapping runs never duplicate rows.
+ * With `userId`, only that user's reminders are generated (used by the
+ * dashboard and notification endpoints for immediacy).
+ */
 
 export async function createDueNotifications(db: Db, userId?: number) {
   const setting = await db.query<{ value: string }>("SELECT value FROM settings WHERE key='reminder_minutes'");
@@ -32,4 +46,41 @@ export async function createDueNotifications(db: Db, userId?: number) {
     FROM booking_steps s JOIN plot_bookings b ON b.id=s.booking_id JOIN plots pl ON pl.id=b.plot_id JOIN realestate_projects p ON p.id=pl.project_id JOIN leads l ON l.id=b.lead_id
     WHERE s.status='PENDING' AND s.due_date IS NOT NULL AND s.due_date<=CURRENT_DATE+7 AND b.status<>'CANCELLED'${paymentUserClause}
     ON CONFLICT DO NOTHING`,paymentParams);
+
+  const eventParams: unknown[] = [];
+  const eventUserClause = userId ? ' AND e.assigned_to=$1' : '';
+  if (userId) eventParams.push(userId);
+  await db.query(`INSERT INTO notifications(user_id,event_id,title,message,notification_type,action_url)
+    SELECT e.assigned_to,e.id,CASE e.event_type WHEN 'TASK' THEN 'Task due' WHEN 'MEETING' THEN 'Meeting reminder' ELSE 'Calendar reminder' END,e.title,'CALENDAR','/calendar'
+    FROM calendar_events e WHERE e.status IN ('PENDING','IN_PROGRESS') AND e.starts_at-(e.reminder_minutes||' minutes')::interval<=CURRENT_TIMESTAMP${eventUserClause}
+    ON CONFLICT(user_id,event_id) WHERE event_id IS NOT NULL DO NOTHING`, eventParams);
+}
+
+/**
+ * One global sweep. Returns false when another instance holds the lock (the
+ * sweep is skipped rather than run twice).
+ */
+export async function runReminderSweep(db: Db): Promise<boolean> {
+  return transaction(db, async client => {
+    const lock = (await client.query<{ locked: boolean }>('SELECT pg_try_advisory_xact_lock($1) AS locked', [REMINDER_LOCK_KEY])).rows[0];
+    if (!lock?.locked) return false;
+    await createDueNotifications(client);
+    return true;
+  });
+}
+
+/** Starts the background reminder job. A run never overlaps the previous one in the same process. */
+export function startReminderScheduler(db: Db) {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try { await runReminderSweep(db); }
+    catch (error) { logger.error('Reminder sweep failed', errorFields(error)); }
+    finally { running = false; }
+  };
+  const timer = setInterval(() => void tick(), config.reminderIntervalMs);
+  timer.unref();
+  void tick();
+  return () => clearInterval(timer);
 }
