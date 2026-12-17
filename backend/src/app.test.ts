@@ -679,6 +679,20 @@ test(
       'SITE_VISIT'
     );
 
+    let siteVisits = (await agent.get('/api/site-visits')).body.visits;
+    assert.equal(siteVisits.length, 1);
+    assert.equal(siteVisits[0].status, 'SCHEDULED');
+    assert.equal(siteVisits[0].project_name, 'Project A');
+
+    const rescheduledVisitAt = new Date(Date.now() + 9 * 60000).toISOString();
+    assert.equal((await agent.patch(`/api/site-visits/${siteVisits[0].id}`).send({status:'RESCHEDULED',scheduledAt:rescheduledVisitAt,notes:'Customer requested a later time'})).status,200);
+    detail = await agent.get(`/api/leads/${lead.id}`);
+    assert.equal(new Date(detail.body.lead.site_visit_at).toISOString(),rescheduledVisitAt);
+    assert.equal(new Date(detail.body.followups.find((item:any)=>item.status==='PENDING'&&item.kind==='SITE_VISIT').scheduled_at).toISOString(),rescheduledVisitAt);
+
+    const calendar = await agent.get(`/api/calendar?from=${encodeURIComponent(new Date(Date.now()-3600000).toISOString())}&to=${encodeURIComponent(new Date(Date.now()+86400000).toISOString())}`);
+    assert.equal(calendar.body.events.filter((item:any)=>item.type==='SITE_VISIT').length,1);
+
     notes = await agent.get('/api/notifications');
 
     assert.equal(notes.body.unread, 1);
@@ -690,6 +704,9 @@ test(
     for(const [toStage,remark] of [['SITE_VISIT_COMPLETED','Visit completed'],['NEGOTIATION','Commercial terms discussed'],['BOOKING_PENDING','Token requested'],['WON','Token received and booking confirmed']]){
       assert.equal((await agent.post(`/api/leads/${lead.id}/pipeline-transition`).send({toStage,remark})).status,200);
     }
+
+    siteVisits = (await agent.get('/api/site-visits')).body.visits;
+    assert.equal(siteVisits[0].status,'COMPLETED');
 
     detail = await agent.get(`/api/leads/${lead.id}`);
 
@@ -948,6 +965,24 @@ test('follow-up outcome can transactionally schedule an office visit and close t
   assert.equal(detail.body.lead.workflow_status,'WON');
 });
 
+test('follow-ups page can create, reschedule and complete a standalone reminder',async()=>{
+  const{agent}=await setup();await login(agent);
+  const scheduledAt=new Date(Date.now()+5*60000).toISOString();
+  const created=await agent.post('/api/followups').send({leadId:null,name:'Standalone Customer',contact:'9876512345',leadType:'HOT',scheduledAt,remark:'Call without creating a lead'});
+  assert.equal(created.status,201);
+  const today=await agent.get('/api/followups?scope=today');
+  const reminder=today.body.followups.find((item:any)=>item.id===created.body.followup.id);
+  assert.equal(reminder.name,'Standalone Customer');assert.equal(reminder.contact,'9876512345');assert.equal(reminder.standalone,true);
+  const calendar=await agent.get(`/api/calendar?from=${encodeURIComponent(new Date().toISOString())}&to=${encodeURIComponent(new Date(Date.now()+3600000).toISOString())}`);
+  assert.ok(calendar.body.events.some((item:any)=>item.source==='FOLLOWUP'&&item.title==='Follow-up: Standalone Customer'));
+  const movedAt=new Date(Date.now()+4*60000).toISOString();
+  assert.equal((await agent.post(`/api/followups/${reminder.id}/reschedule`).send({scheduledAt:movedAt,remark:'Rescheduled standalone call'})).status,200);
+  const nextAt=new Date(Date.now()+25*60*60000).toISOString();
+  assert.equal((await agent.post(`/api/followups/${reminder.id}/action`).send({remark:'Customer answered',leadType:'WARM',nextStage:'FOLLOW_UP',scheduledAt:nextAt})).status,200);
+  const completed=await agent.get('/api/followups?scope=completed');assert.ok(completed.body.followups.some((item:any)=>item.id===reminder.id&&item.standalone));
+  const upcoming=await agent.get('/api/followups?scope=upcoming');assert.ok(upcoming.body.followups.some((item:any)=>item.name==='Standalone Customer'&&item.status==='PENDING'));
+});
+
 test('calendar allocations and real-estate booking workflow persist end to end', async () => {
   const { db, agent } = await setup();
   const user = await login(agent);
@@ -992,7 +1027,7 @@ test('calendar allocations and real-estate booking workflow persist end to end',
 
 test('digital lead capture normalizes Indian phones and merges repeat enquiries',async()=>{const{db,agent}=await setup();const first=await agent.post('/api/leads/capture').send({name:'Digital Buyer',phone:'+91 98765 43210',email:'buyer@example.com',platform:'META',campaignName:'Monsoon Plots',externalLeadId:'meta-101',message:'Needs an investment plot'});assert.equal(first.status,201);assert.equal(first.body.duplicate,false);assert.equal(first.body.lead.contact,'9876543210');const repeat=await agent.post('/api/leads/capture').send({name:'Digital Buyer',phone:'09876543210',email:'buyer@example.com',platform:'WHATSAPP',campaignName:'WhatsApp Retargeting',externalLeadId:'wa-202'});assert.equal(repeat.status,200);assert.equal(repeat.body.duplicate,true);assert.equal(repeat.body.lead.id,first.body.lead.id);const counts=(await db.query<{leads:string;enquiries:string}>('SELECT (SELECT COUNT(*) FROM leads)::text leads,(SELECT COUNT(*) FROM lead_enquiries)::text enquiries')).rows[0];assert.equal(Number(counts.leads),1);assert.equal(Number(counts.enquiries),2);});
 
-test('campaign, site visit and channel partner modules persist operational records',async()=>{const{agent}=await setup();await login(agent);const campaign=await agent.post('/api/campaigns').send({name:'Festival Investment Drive',platform:'META',budget:250000,status:'ACTIVE',description:'Digital campaign'});assert.equal(campaign.status,201);const lead=(await agent.post('/api/leads').send({...baseLead(),contact:'9999912345',leadSource:'META'})).body.lead;const visitAt=new Date(Date.now()+86400000).toISOString();const visit=await agent.post('/api/site-visits').send({leadId:lead.id,scheduledAt:visitAt,notes:'Visit project entrance'});assert.equal(visit.status,201);assert.equal((await agent.get('/api/site-visits')).body.visits.length,1);assert.equal((await agent.patch(`/api/site-visits/${visit.body.visit.id}`).send({status:'COMPLETED',feedback:'Customer liked the corner plots',customerInterest:'HIGH'})).status,200);const partner=await agent.post('/api/channel-partners').send({name:'Sunrise Realty',company:'Sunrise Realty',phone:'+91 98888 77777',city:'Pune',commissionType:'PERCENT',commissionValue:2});assert.equal(partner.status,201);const partners=(await agent.get('/api/channel-partners')).body.partners;assert.equal(partners[0].phone,'9888877777');assert.equal(partners[0].name,'Sunrise Realty');const campaigns=(await agent.get('/api/campaigns')).body.campaigns;assert.equal(campaigns[0].name,'Festival Investment Drive');});
+test('campaign, site visit and channel partner modules persist operational records',async()=>{const{agent}=await setup();await login(agent);const campaign=await agent.post('/api/campaigns').send({name:'Festival Investment Drive',platform:'META',budget:250000,status:'ACTIVE',description:'Digital campaign'});assert.equal(campaign.status,201);const lead=(await agent.post('/api/leads').send({...baseLead(),contact:'9999912345',leadSource:'META'})).body.lead;const visitAt=new Date(Date.now()+86400000).toISOString();const visit=await agent.post('/api/site-visits').send({leadId:lead.id,scheduledAt:visitAt,notes:'Visit project entrance'});assert.equal(visit.status,201);assert.equal((await agent.get('/api/site-visits')).body.visits.length,1);let detail=(await agent.get(`/api/leads/${lead.id}`)).body;assert.equal(detail.lead.workflow_status,'SITE_VISIT');assert.equal(detail.followups.filter((item:any)=>item.kind==='SITE_VISIT'&&item.status==='PENDING').length,1);const calendar=await agent.get(`/api/calendar?from=${encodeURIComponent(new Date().toISOString())}&to=${encodeURIComponent(new Date(Date.now()+172800000).toISOString())}`);assert.equal(calendar.body.events.filter((item:any)=>item.type==='SITE_VISIT').length,1);assert.equal((await agent.patch(`/api/site-visits/${visit.body.visit.id}`).send({status:'COMPLETED',feedback:'Customer liked the corner plots',customerInterest:'HIGH'})).status,200);detail=(await agent.get(`/api/leads/${lead.id}`)).body;assert.equal(detail.lead.workflow_status,'SITE_VISIT_COMPLETED');assert.equal(detail.followups.filter((item:any)=>item.kind==='SITE_VISIT'&&item.status==='PENDING').length,0);const partner=await agent.post('/api/channel-partners').send({name:'Sunrise Realty',company:'Sunrise Realty',phone:'+91 98888 77777',city:'Pune',commissionType:'PERCENT',commissionValue:2});assert.equal(partner.status,201);const partners=(await agent.get('/api/channel-partners')).body.partners;assert.equal(partners[0].phone,'9888877777');assert.equal(partners[0].name,'Sunrise Realty');const campaigns=(await agent.get('/api/campaigns')).body.campaigns;assert.equal(campaigns[0].name,'Festival Investment Drive');});
 
 test('proposal completion features work together without changing the existing booking flow',async()=>{const{db,agent}=await setup();await login(agent);const executive=(await db.query<any>("INSERT INTO users(name,email,password_hash,role) VALUES ('Sales One','sales@example.com',$1,'SALES_EXECUTIVE') RETURNING id",[bcrypt.hashSync('Sales@123',4)])).rows[0];const captured=await agent.post('/api/leads/capture').send({name:'Auto Assigned Buyer',phone:'9000011111',platform:'WEBSITE'});assert.equal(captured.status,201);assert.equal(Number(captured.body.lead.assigned_to),Number(executive.id));assert.ok(captured.body.lead.response_sla_due_at);
   const contacted=await agent.post(`/api/leads/${captured.body.lead.id}/pipeline-transition`).send({toStage:'CONTACTED',remark:'Called within SLA',contactOutcome:'INTERESTED'});assert.equal(contacted.status,200);assert.ok(contacted.body.lead.first_contacted_at);
@@ -1072,4 +1107,69 @@ test('partner portal KYC, manual metrics and lead deletion are isolated and oper
   const lead=(await agent.post('/api/leads').send({...baseLead(),contact:'9000055555'})).body.lead;
   assert.equal((await agent.delete(`/api/leads/${lead.id}`)).status,204);
   assert.equal((await agent.get(`/api/leads/${lead.id}`)).status,404);
+});
+
+test('managers can add, reorder, rename and delete pipeline stages without stranding leads', async () => {
+  const { db, agent } = await setup();
+  await login(agent);
+
+  const initial = await agent.get('/api/pipeline-stages');
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.body.transitions.NEW, ['CONTACTED', 'LOST']);
+  assert.ok(initial.body.stages.find((stage: any) => stage.key === 'WON').protected);
+
+  const created = await agent.post('/api/pipeline-stages').send({ label: 'Loan Approval', description: 'Bank loan in process', color: '#0ea5e9', afterKey: 'NEGOTIATION' });
+  assert.equal(created.status, 201);
+  const key = created.body.stage.key as string;
+  assert.equal(key, 'C_LOAN_APPROVAL');
+  assert.equal((await agent.post('/api/pipeline-stages').send({ label: 'loan approval' })).status, 409);
+
+  const withCustom = await agent.get('/api/pipeline-stages');
+  const order = withCustom.body.stages.map((stage: any) => stage.key);
+  assert.equal(order[order.indexOf('NEGOTIATION') + 1], key);
+  assert.ok(withCustom.body.transitions.NEGOTIATION.includes(key));
+  assert.ok(withCustom.body.transitions[key].includes('BOOKING_PENDING'));
+  assert.ok(!withCustom.body.transitions[key].includes('NEW'));
+
+  const lead = (await agent.post('/api/leads').send(baseLead())).body.lead;
+  assert.equal((await agent.post(`/api/leads/${lead.id}/pipeline-transition`).send({ toStage: key, remark: 'Customer applied for loan' })).status, 200);
+  assert.equal((await agent.patch(`/api/pipeline-stages/${key}`).send({ label: 'Home Loan' })).status, 200);
+  const activity = await agent.get(`/api/leads/${lead.id}`);
+  assert.equal(activity.status, 200);
+
+  assert.equal((await agent.delete('/api/pipeline-stages/WON')).status, 400);
+  assert.equal((await agent.delete(`/api/pipeline-stages/${key}`)).status, 400, 'leads must be moved first');
+  const removed = await agent.delete(`/api/pipeline-stages/${key}`).send({ moveTo: 'NEGOTIATION' });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.moved, 1);
+  const moved = await db.query<{ workflow_status: string }>('SELECT workflow_status FROM leads WHERE id=$1', [lead.id]);
+  assert.equal(moved.rows[0].workflow_status, 'NEGOTIATION');
+
+  // Removing a built-in stage keeps a forward path open.
+  assert.equal((await agent.delete('/api/pipeline-stages/QUALIFIED')).status, 200);
+  const after = await agent.get('/api/pipeline-stages');
+  assert.ok(!after.body.stages.some((stage: any) => stage.key === 'QUALIFIED'));
+  assert.ok(after.body.transitions.CONTACTED.includes('FOLLOW_UP'));
+
+  const reordered = after.body.stages.map((stage: any) => stage.key).filter((stage: string) => stage !== 'WON' && stage !== 'LOST');
+  const swapped = [reordered[0], reordered[2], reordered[1], ...reordered.slice(3)];
+  assert.equal((await agent.patch('/api/pipeline-stages/order').send({ keys: swapped })).status, 200);
+  assert.equal((await agent.patch('/api/pipeline-stages/order').send({ keys: swapped.slice(1) })).status, 400);
+});
+
+test('dashboard insights return period KPIs, monthly series and pipeline funnel', async () => {
+  const { agent } = await setup();
+  await login(agent);
+  await agent.post('/api/leads').send(baseLead());
+  for (const period of ['today', 'week', 'month', 'year', 'all']) {
+    const response = await agent.get(`/api/dashboard/insights?period=${period}`);
+    assert.equal(response.status, 200, period);
+    assert.equal(response.body.monthly.length, 12);
+    assert.equal(response.body.weekly.length, 7);
+  }
+  const month = await agent.get('/api/dashboard/insights?period=month');
+  assert.equal(month.body.kpis.leads.value, 1);
+  assert.equal(month.body.kpis.leads.changePct, 100);
+  assert.equal(month.body.funnel.find((stage: any) => stage.key === 'NEW').count, 1);
+  assert.equal(month.body.sources[0].source, 'WALK_IN');
 });

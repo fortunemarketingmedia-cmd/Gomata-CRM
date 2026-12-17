@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --env-file-if-exists=.env --import tsx --test src/*.test.ts"
+    "test": "node --env-file-if-exists=.env --import tsx --test src/*.test.ts",
+    "seed:demo": "node --env-file-if-exists=.env --import tsx src/seed-demo.ts"
   },
   "dependencies": {
     "bcryptjs": "3.0.2",

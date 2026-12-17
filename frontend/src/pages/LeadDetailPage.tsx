@@ -41,6 +41,7 @@ import type { Activity, Followup, Lead, LeadSource, LeadType, User } from '../ty
 import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../contexts/AuthContext';
+import { usePipelineStages } from '../lib/pipeline';
 
 type Details = {
   lead: Lead;
@@ -50,7 +51,7 @@ type Details = {
   documents: Array<{id:number;document_type:string;file_name:string;mime_type:string;file_size:number;created_at:string}>;
 };
 
-const stages = [
+const defaultStages = [
   { id: 'NEW', label: 'New Lead' },
   { id: 'CONTACTED', label: 'Contacted' },
   { id: 'FOLLOW_UP', label: 'Follow-up' },
@@ -61,6 +62,8 @@ const stages = [
 
 export function LeadDetailPage() {
   const { id } = useParams();
+  const pipeline = usePipelineStages();
+  const workflowLabel = pipeline.label;
   const [data, setData] = useState<Details | null>(null);
   const [assignees, setAssignees] = useState<User[]>([]);
   const [editing, setEditing] = useState(false);
@@ -179,7 +182,9 @@ export function LeadDetailPage() {
   };
 
   // Determine stage progression for visual journey
-  const stageOrder = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'SITE_VISIT', 'OFFICE_VISIT', 'WON'];
+  const configured = pipeline.stages.filter(stage => stage.key !== 'LOST').map(stage => ({ id: stage.key, label: stage.label }));
+  const stages = configured.length ? configured : defaultStages;
+  const stageOrder = stages.map(stage => stage.id);
   const currentStageIndex = lead.workflow_status === 'LOST' ? -1 : stageOrder.indexOf(lead.workflow_status);
 
   return (

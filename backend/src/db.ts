@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
 import type { Pool as PgPool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { migratePipelineStages } from './pipeline.js';
 
 const { Pool, types } = pg;
 
@@ -85,7 +86,10 @@ export async function migrate(db: Db) {
 
     CREATE TABLE IF NOT EXISTS followups (
       id BIGSERIAL PRIMARY KEY,
-      lead_id BIGINT NOT NULL REFERENCES leads(id),
+      lead_id BIGINT REFERENCES leads(id),
+      contact_name VARCHAR(100) NOT NULL DEFAULT '',
+      contact_phone VARCHAR(16) NOT NULL DEFAULT '',
+      standalone_lead_type VARCHAR(4) NOT NULL DEFAULT 'WARM' CHECK(standalone_lead_type IN ('HOT','WARM','COLD')),
       assigned_to BIGINT NOT NULL REFERENCES users(id),
       scheduled_at TIMESTAMPTZ NOT NULL,
       remark VARCHAR(1000) NOT NULL DEFAULT '',
@@ -454,6 +458,10 @@ export async function migrate(db: Db) {
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS office_visit_at TIMESTAMPTZ;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS pipeline_updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
     ALTER TABLE followups ADD COLUMN IF NOT EXISTS kind VARCHAR(20) NOT NULL DEFAULT 'FOLLOW_UP';
+    ALTER TABLE followups ALTER COLUMN lead_id DROP NOT NULL;
+    ALTER TABLE followups ADD COLUMN IF NOT EXISTS contact_name VARCHAR(100) NOT NULL DEFAULT '';
+    ALTER TABLE followups ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(16) NOT NULL DEFAULT '';
+    ALTER TABLE followups ADD COLUMN IF NOT EXISTS standalone_lead_type VARCHAR(4) NOT NULL DEFAULT 'WARM';
 
     ALTER TABLE leads DROP CONSTRAINT IF EXISTS leads_lead_source_check;
     UPDATE leads SET lead_source='OTHER' WHERE lead_source NOT IN ('WALK_IN','WEBSITE','CALLING','OTHER');
@@ -551,9 +559,9 @@ export async function migrate(db: Db) {
     "UPDATE leads SET workflow_status=CASE workflow_status WHEN 'FOLLOW_UP_REQUIRED' THEN 'FOLLOW_UP' WHEN 'FOLLOW_UP_SCHEDULED' THEN 'FOLLOW_UP' WHEN 'INTERESTED' THEN 'FOLLOW_UP' WHEN 'SITE_VISIT_SCHEDULED' THEN 'SITE_VISIT' WHEN 'SITE_VISIT_COMPLETED' THEN 'SITE_VISIT' WHEN 'CONVERTED' THEN 'WON' ELSE workflow_status END"
   );
 
-  await db.query(
-    "ALTER TABLE leads ADD CONSTRAINT leads_workflow_status_check CHECK(workflow_status IN ('NEW','CONTACTED','QUALIFIED','FOLLOW_UP','SITE_VISIT','SITE_VISIT_COMPLETED','OFFICE_VISIT','NEGOTIATION','BOOKING_PENDING','WON','LOST'))"
-  );
+  // Stages are configurable (see pipeline.ts); the API validates against pipeline_stages.
+  await db.query("ALTER TABLE leads ALTER COLUMN workflow_status TYPE VARCHAR(40)");
+  await migratePipelineStages(db);
 
   await db.query('ALTER TABLE leads DROP CONSTRAINT IF EXISTS leads_lead_source_check');
   await db.query(
@@ -566,6 +574,10 @@ export async function migrate(db: Db) {
 
   await db.query('ALTER TABLE followups DROP CONSTRAINT IF EXISTS followups_kind_check');
   await db.query("ALTER TABLE followups ADD CONSTRAINT followups_kind_check CHECK(kind IN ('FOLLOW_UP','SITE_VISIT','OFFICE_VISIT'))");
+  await db.query('ALTER TABLE followups DROP CONSTRAINT IF EXISTS followups_standalone_lead_type_check');
+  await db.query("ALTER TABLE followups ADD CONSTRAINT followups_standalone_lead_type_check CHECK(standalone_lead_type IN ('HOT','WARM','COLD'))");
+  await db.query('ALTER TABLE followups DROP CONSTRAINT IF EXISTS followups_contact_check');
+  await db.query("ALTER TABLE followups ADD CONSTRAINT followups_contact_check CHECK(lead_id IS NOT NULL OR (LENGTH(TRIM(contact_name)) >= 2 AND contact_phone ~ '^\\+?[0-9]{10,15}$'))");
 
   await db.query('ALTER TABLE lead_activities DROP CONSTRAINT IF EXISTS lead_activities_type_check');
 

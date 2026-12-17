@@ -7,7 +7,7 @@ import { useToast } from '../components/Toast';
 import type { Lead, User } from '../types';
 
 type CalendarItem={id:number;source:'EVENT'|'FOLLOWUP';type:'TASK'|'MEETING'|'GENERAL'|'FOLLOW_UP'|'SITE_VISIT'|'OFFICE_VISIT';title:string;description:string;starts_at:string;ends_at?:string|null;all_day:boolean;status:string;priority:string;location:string;assigned_to:number;assigned_name:string;lead_id?:number;lead_name?:string;reminder_minutes:number};
-const colors:Record<string,string>={TASK:'#2563eb',MEETING:'#7c3aed',GENERAL:'#64748b',FOLLOW_UP:'#a0278c',SITE_VISIT:'#059669',OFFICE_VISIT:'#d97706'};
+const colors:Record<string,string>={TASK:'#0071e3',MEETING:'#5e5ce6',GENERAL:'#8e8e93',FOLLOW_UP:'#ff9f0a',SITE_VISIT:'#34c759',OFFICE_VISIT:'#af52de'};
 const startOfMonth=(d:Date)=>new Date(d.getFullYear(),d.getMonth(),1);
 const gridStart=(d:Date)=>{const x=startOfMonth(d);x.setDate(x.getDate()-x.getDay());return x};
 

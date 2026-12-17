@@ -7,8 +7,10 @@ export async function createDueNotifications(db: Db, userId?: number) {
   const userClause = userId ? ' AND f.assigned_to=$2' : '';
   if (userId) params.push(userId);
   await db.query(`INSERT INTO notifications(user_id,followup_id,title,message,notification_type,action_url)
-    SELECT f.assigned_to,f.id,CASE WHEN f.kind='SITE_VISIT' THEN 'Site Visit Reminder' WHEN f.kind='OFFICE_VISIT' THEN 'Office Visit Reminder' ELSE 'Follow-up Reminder' END,l.name || ' • ' || l.contact || CASE WHEN f.kind='SITE_VISIT' THEN ' • Site visit due' WHEN f.kind='OFFICE_VISIT' THEN ' • Office visit due' ELSE ' • Follow-up due' END,'FOLLOWUP','/gre/'||l.id
-    FROM followups f JOIN leads l ON l.id=f.lead_id
+    SELECT f.assigned_to,f.id,CASE WHEN f.kind='SITE_VISIT' THEN 'Site Visit Reminder' WHEN f.kind='OFFICE_VISIT' THEN 'Office Visit Reminder' ELSE 'Follow-up Reminder' END,
+      COALESCE(l.name,f.contact_name) || ' • ' || COALESCE(l.contact,f.contact_phone) || CASE WHEN f.kind='SITE_VISIT' THEN ' • Site visit due' WHEN f.kind='OFFICE_VISIT' THEN ' • Office visit due' ELSE ' • Follow-up due' END,
+      'FOLLOWUP',CASE WHEN l.id IS NULL THEN '/follow-ups' ELSE '/gre/'||l.id END
+    FROM followups f LEFT JOIN leads l ON l.id=f.lead_id
     WHERE f.status='PENDING' AND f.scheduled_at<=$1 ${userClause}
     ON CONFLICT(user_id,followup_id) DO NOTHING`, params);
 
