@@ -17,6 +17,8 @@ const TYPES: Record<string, { extensions: string[]; magic: (bytes: Buffer) => bo
 };
 /** KYC documents are limited to scans and PDFs. */
 export const KYC_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+/** Document categories a channel partner's KYC file may hold. */
+export const KYC_DOCUMENT_TYPES = ['AADHAAR', 'PAN', 'RERA_CERTIFICATE'] as const;
 export const ALL_DOCUMENT_TYPES = Object.keys(TYPES);
 const INLINE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
 

@@ -1,4 +1,5 @@
 import type { Express, NextFunction, Request, Response } from 'express';
+import { recordAudit } from './services/audit.js';
 import { z } from 'zod';
 import type { Db } from './db.js';
 import { transaction } from './db.js';
@@ -182,7 +183,7 @@ export function registerPipelineStageRoutes(app: Express, db: Db) {
         [key, input.label, input.description, input.color, position]
       )).rows[0];
       await renumber(client);
-      await client.query("INSERT INTO audit_logs(user_id,action,entity_type,entity_id,metadata) VALUES ($1,'PIPELINE_STAGE_CREATED','PIPELINE_STAGE',0,$2)", [req.user!.id, { key, label: input.label }]);
+      await recordAudit(client, 'PIPELINE_STAGE_CREATED', 'PIPELINE_STAGE', null, { key, label: input.label });
       return created;
     });
     res.status(201).json({ stage });
@@ -200,6 +201,7 @@ export function registerPipelineStageRoutes(app: Express, db: Db) {
     if (keys[0] !== 'NEW') return res.status(400).json({ error: 'New Lead must remain the first stage' });
     await transaction(db, async client => {
       for (const [index, key] of keys.entries()) await client.query('UPDATE pipeline_stages SET position=$1,updated_at=CURRENT_TIMESTAMP WHERE key=$2', [(index + 1) * 10, key]);
+      await recordAudit(client, 'PIPELINE_STAGES_REORDERED', 'PIPELINE_STAGE', null, { keys });
     });
     res.json({ success: true });
   }));
@@ -217,6 +219,7 @@ export function registerPipelineStageRoutes(app: Express, db: Db) {
       [parsed.data.label ?? null, parsed.data.description ?? null, parsed.data.color ?? null, req.params.key]
     )).rows[0];
     if (!stage) return res.status(404).json({ error: 'Pipeline stage not found' });
+    await recordAudit(db, 'PIPELINE_STAGE_UPDATED', 'PIPELINE_STAGE', null, { key: stage.key, ...parsed.data });
     res.json({ stage });
   }));
 
@@ -249,7 +252,7 @@ export function registerPipelineStageRoutes(app: Express, db: Db) {
         }
       }
       await client.query('UPDATE pipeline_stages SET active=FALSE,updated_at=CURRENT_TIMESTAMP WHERE key=$1', [key]);
-      await client.query("INSERT INTO audit_logs(user_id,action,entity_type,entity_id,metadata) VALUES ($1,'PIPELINE_STAGE_DELETED','PIPELINE_STAGE',0,$2)", [req.user!.id, { key, movedTo: target?.key || null, leads: leadCount }]);
+      await recordAudit(client, 'PIPELINE_STAGE_DELETED', 'PIPELINE_STAGE', null, { key, movedTo: target?.key || null, leads: leadCount });
     });
     res.json({ success: true, moved: leadCount });
   }));

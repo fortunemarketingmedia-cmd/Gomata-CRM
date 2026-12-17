@@ -90,14 +90,6 @@ export async function responseSlaDueAt(db:Db){
   return new Date(Date.now()+Math.max(5,Number(row?.value||30))*60000);
 }
 
-export const previewableTypes=new Set(['application/pdf','image/png','image/jpeg']);
-export function sendPartnerDocument(req:Request,res:Response,item:any){
-  const type=String(item.mime_type).toLowerCase();const inline=req.query.inline==='1'&&previewableTypes.has(type);
-  res.setHeader('Content-Type',inline?type:item.mime_type);
-  res.setHeader('Content-Disposition',`${inline?'inline':'attachment'}; filename="${String(item.file_name).replace(/["\r\n]/g,'_')}"`);
-  res.setHeader('Cache-Control','private, no-store');
-  res.send(item.file_data);
-}
 export function simplePdf(lines:string[]){
   const escape=(value:string)=>value.replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)').replace(/[^\x20-\x7E]/g,' ');
   const content=['BT','/F1 12 Tf','50 790 Td',...lines.flatMap((line,index)=>index?[`0 -22 Td`,`(${escape(line)}) Tj`]:[`(${escape(line)}) Tj`]),'ET'].join('\n');
