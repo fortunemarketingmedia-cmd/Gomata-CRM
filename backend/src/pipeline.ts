@@ -56,28 +56,17 @@ const BUILTIN_TRANSITIONS: Record<string, string[]> = {
 
 export const stageKey = z.string().trim().regex(/^[A-Z][A-Z0-9_]{1,39}$/, 'Choose a valid pipeline stage');
 
-export async function migratePipelineStages(db: Db) {
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS pipeline_stages (
-      key VARCHAR(40) PRIMARY KEY,
-      label VARCHAR(60) NOT NULL,
-      description VARCHAR(200) NOT NULL DEFAULT '',
-      color VARCHAR(9) NOT NULL DEFAULT '#3b82f6',
-      position INTEGER NOT NULL DEFAULT 500,
-      is_system BOOLEAN NOT NULL DEFAULT FALSE,
-      active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+/**
+ * Re-creates the built-in stages (used by the demo reset). Schema and the
+ * initial stage rows are owned by migration 001.
+ */
+export async function insertBuiltinStages(db: Db) {
   for (const stage of BUILTIN_STAGES) {
     await db.query(
       'INSERT INTO pipeline_stages(key,label,description,color,position,is_system) VALUES ($1,$2,$3,$4,$5,TRUE) ON CONFLICT(key) DO NOTHING',
       [stage.key, stage.label, stage.description, stage.color, stage.position]
     );
   }
-  // Anchors can never be removed, even by direct database edits made through the API.
-  await db.query("UPDATE pipeline_stages SET active=TRUE WHERE key IN ('NEW','WON','LOST')");
 }
 
 export async function loadStages(db: Db, includeInactive = false): Promise<PipelineStage[]> {

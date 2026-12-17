@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { migrate, openDatabase, transaction, type Db } from './db.js';
-import { migratePipelineStages } from './pipeline.js';
+import { insertBuiltinStages } from './pipeline.js';
 
 if (!process.argv.includes('--confirm')) {
   console.error('Refusing to run: this permanently deletes all CRM data. Re-run with --confirm to proceed.');
@@ -37,7 +37,7 @@ const DAY = 86400000;
 const FIRST = ['Aarav', 'Vihaan', 'Aditya', 'Arjun', 'Sai', 'Reyansh', 'Krishna', 'Ishaan', 'Rohan', 'Kabir', 'Ananya', 'Diya', 'Aadhya', 'Saanvi', 'Myra', 'Pari', 'Anika', 'Kiara', 'Riya', 'Meera', 'Nikhil', 'Pranav', 'Siddharth', 'Varun', 'Neha', 'Pooja', 'Sneha', 'Tanvi', 'Rahul', 'Amit', 'Suresh', 'Kavita', 'Deepak', 'Manish', 'Swati', 'Harsh', 'Omkar', 'Shruti', 'Yash', 'Gauri'];
 const LAST = ['Patil', 'Deshmukh', 'Kulkarni', 'Joshi', 'Shinde', 'Pawar', 'Jadhav', 'Sharma', 'Mehta', 'Gupta', 'Iyer', 'Nair', 'Reddy', 'Kale', 'More', 'Gaikwad', 'Bhosale', 'Chavan', 'Agarwal', 'Shah'];
 const AREAS = ['Baner', 'Wakad', 'Hinjewadi', 'Kharadi', 'Viman Nagar', 'Aundh', 'Hadapsar', 'Pimple Saudagar', 'Kothrud', 'Magarpatta', 'Undri', 'Wagholi'];
-// The CRM normalises sources to these four on start-up (see db.ts migrate).
+// Demo distribution of lead sources (any source the CRM supports is preserved across restarts).
 const SOURCES = [['WALK_IN', 38], ['WEBSITE', 27], ['CALLING', 17], ['OTHER', 18]] as const;
 const STAGES = [['NEW', 14], ['CONTACTED', 12], ['QUALIFIED', 10], ['FOLLOW_UP', 14], ['SITE_VISIT', 9], ['SITE_VISIT_COMPLETED', 7], ['OFFICE_VISIT', 3], ['NEGOTIATION', 8], ['BOOKING_PENDING', 5], ['WON', 10], ['LOST', 8]] as const;
 const ORDER = ['NEW', 'CONTACTED', 'QUALIFIED', 'FOLLOW_UP', 'SITE_VISIT', 'SITE_VISIT_COMPLETED', 'OFFICE_VISIT', 'NEGOTIATION', 'BOOKING_PENDING', 'WON'];
@@ -68,7 +68,7 @@ async function main() {
     await client.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role<>'ADMIN')");
     await client.query("DELETE FROM users WHERE role<>'ADMIN'");
     await client.query('DELETE FROM pipeline_stages');
-    await migratePipelineStages(client);
+    await insertBuiltinStages(client);
     await seed(client);
   });
   console.log('Demo data loaded.');

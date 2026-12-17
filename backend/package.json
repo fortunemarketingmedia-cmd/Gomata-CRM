@@ -9,7 +9,13 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "node --env-file-if-exists=.env --import tsx --test src/*.test.ts",
-    "seed:demo": "node --env-file-if-exists=.env --import tsx src/seed-demo.ts"
+    "seed:demo": "node --env-file-if-exists=.env --import tsx src/seed-demo.ts",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx src/scripts/migrate.ts",
+    "db:backup": "node --env-file-if-exists=.env --import tsx src/scripts/backup.ts",
+    "db:restore": "node --env-file-if-exists=.env --import tsx src/scripts/restore.ts",
+    "db:verify-backup": "node --env-file-if-exists=.env --import tsx src/scripts/verify-backup.ts",
+    "db:repair-restart-damage": "node --env-file-if-exists=.env --import tsx src/scripts/repair-restart-damage.ts",
+    "db:fingerprint": "node --env-file-if-exists=.env --import tsx src/scripts/data-fingerprint.ts"
   },
   "dependencies": {
     "bcryptjs": "3.0.2",
