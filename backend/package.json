@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --env-file-if-exists=.env --import tsx --test src/*.test.ts",
+    "test": "node --env-file-if-exists=.env --import tsx --test --test-concurrency=1 src/*.test.ts",
     "seed:demo": "node --env-file-if-exists=.env --import tsx src/seed-demo.ts",
     "db:migrate": "node --env-file-if-exists=.env --import tsx src/scripts/migrate.ts",
     "db:backup": "node --env-file-if-exists=.env --import tsx src/scripts/backup.ts",

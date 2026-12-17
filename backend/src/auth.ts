@@ -83,6 +83,8 @@ export function authMiddleware(db: Db) {
         WHERE s.token_hash=$1 AND s.expires_at>CURRENT_TIMESTAMP AND s.last_seen_at>CURRENT_TIMESTAMP-make_interval(mins=>$2) AND u.active=TRUE`, [tokenHash, config.sessionIdleMinutes]);
       const row = result.rows[0];
       if (!row) {
+        // Expired, idle or disabled: remove the server-side session as well.
+        await db.query('DELETE FROM sessions WHERE token_hash=$1', [tokenHash]);
         res.clearCookie(STAFF_COOKIE, clearCookieOptions());
         return res.status(401).json({ error: 'Session expired. Please sign in again.' });
       }
@@ -110,6 +112,7 @@ export function partnerAuthMiddleware(db: Db) {
         WHERE s.token_hash=$1 AND s.expires_at>CURRENT_TIMESTAMP AND s.last_seen_at>CURRENT_TIMESTAMP-make_interval(mins=>$2) AND cp.status='ACTIVE'`, [tokenHash, config.sessionIdleMinutes]);
       const row = result.rows[0];
       if (!row) {
+        await db.query('DELETE FROM channel_partner_sessions WHERE token_hash=$1', [tokenHash]);
         res.clearCookie(PARTNER_COOKIE, clearCookieOptions());
         return res.status(401).json({ error: 'Partner session expired. Please sign in again.' });
       }

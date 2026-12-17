@@ -14,7 +14,7 @@ import { recordAudit } from '../services/audit.js';
  *
  * A request whose method and path match no rule is rejected before it reaches
  * a handler, so a new route cannot ship without an explicit decision here
- * (app.test.ts also asserts every registered route has a rule).
+ * (security.test.ts asserts every registered route has a rule).
  */
 export type Access = 'public' | 'partner' | 'staff' | Permission;
 type Rule = { method: string; path: string; access: Access; pattern: RegExp };
@@ -181,8 +181,9 @@ export function policyMiddleware(db: Db): RequestHandler {
     staff(req, res, (error?: unknown) => {
       if (error) return next(error);
       if (rule.access === 'staff' || can(req.user!.role, rule.access as Permission)) return next();
-      void recordAudit(db, 'ACCESS_DENIED', 'API', null, { method: req.method, path, permission: rule.access, role: req.user!.role }).catch(() => undefined);
-      res.status(403).json({ error: 'You do not have permission to perform this action' });
+      recordAudit(db, 'ACCESS_DENIED', 'API', null, { method: req.method, path, permission: rule.access, role: req.user!.role })
+        .catch(() => undefined)
+        .finally(() => res.status(403).json({ error: 'You do not have permission to perform this action' }));
     });
   };
 }
