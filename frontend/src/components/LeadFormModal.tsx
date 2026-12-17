@@ -4,7 +4,6 @@ import { api, ApiError } from '../lib/api';
 import type { Activity, Lead, LeadSource, LeadType, User } from '../types';
 import { StatusBadge } from './StatusBadge';
 import { useToast } from './Toast';
-import { currentLeadForm } from './LeadFormFields';
 import { createLeadBatchRow, LeadBatchFields, type LeadBatchRow } from './LeadBatchFields';
 
 type Duplicate = { lead: Lead & { assigned_name?: string | null }; history: Activity[]; restricted?: boolean };

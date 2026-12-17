@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ResetPasswordPage } from './ResetPasswordPage';
-import { BadgeCheck, Building2, CalendarClock, ContactRound, Download, Eye, EyeOff, FileSpreadsheet, LockKeyhole, LogOut, Mail, Plus, Upload, UsersRound, X } from '../icons';
+import { BadgeCheck, Building2, CalendarClock, ContactRound, Eye, EyeOff, FileSpreadsheet, LockKeyhole, LogOut, Mail, Plus, Upload, UsersRound, X } from '../icons';
 import { api, fmtDate, fmtDateTime } from '../lib/api';
 import { useToast } from '../components/Toast';
 import { DocumentActions } from '../components/DocumentActions';
@@ -15,7 +15,7 @@ const stageLabel=(value:string)=>({NEW:'New lead',CONTACTED:'Contacted',QUALIFIE
 const stageIndex=(value:string)=>Math.max(0,['NEW','CONTACTED','QUALIFIED','FOLLOW_UP','SITE_VISIT','SITE_VISIT_COMPLETED','OFFICE_VISIT','NEGOTIATION','BOOKING_PENDING','WON'].indexOf(value));
 
 export function PartnerPortalPage(){
-  const[identity,setIdentity]=useState<PartnerIdentity|null>(null);const[data,setData]=useState<Dashboard|null>(null);const[loading,setLoading]=useState(true);const[email,setEmail]=useState('');const[password,setPassword]=useState('');const[show,setShow]=useState(false);const[busy,setBusy]=useState(false);const[error,setError]=useState('');const[addLead,setAddLead]=useState(false);const[forgot,setForgot]=useState(false);const[notice,setNotice]=useState('');const[resetToken,setResetToken]=useState(()=>new URLSearchParams(window.location.search).get('reset_token'));const toast=useToast();
+  const[identity,setIdentity]=useState<PartnerIdentity|null>(null);const[data,setData]=useState<Dashboard|null>(null);const[loading,setLoading]=useState(true);const[email,setEmail]=useState('');const[password,setPassword]=useState('');const[show,setShow]=useState(false);const[busy,setBusy]=useState(false);const[error,setError]=useState('');const[addLead,setAddLead]=useState(false);const[forgot,setForgot]=useState(false);const[notice,setNotice]=useState('');const[resetToken,setResetToken]=useState(()=>new URLSearchParams(window.location.search).get('reset_token'));
   const load=async()=>{const auth=await api<{partner:PartnerIdentity}>('/partner-auth/me');setIdentity(auth.partner);setData(await api<Dashboard>('/partner/dashboard'))};
   useEffect(()=>{void load().catch(()=>setIdentity(null)).finally(()=>setLoading(false))},[]);
   useEffect(()=>{if(!identity)return;const refresh=()=>{if(document.visibilityState==='visible')void load().catch(()=>undefined)};const timer=window.setInterval(refresh,15000);document.addEventListener('visibilitychange',refresh);return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh)}},[identity?.id]);

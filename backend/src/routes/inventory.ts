@@ -1,12 +1,10 @@
-import type { Express, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import type { Express } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute } from '../http.js';
 import { isManager } from '../security/permissions.js';
-import { leadType, leadSource, workflowStatus, contactOutcome, lostReason, pipelineTransition, leadInput, publicLeadInput, leadBatchInput, publicLeadBatchInput, partnerLeadInput, digitalLeadInput, followupInput, directFollowupInput, importRow, cleanContact, businessDay, roleLabel, audit, selectLeadAssignee, responseSlaDueAt, simplePdf, addFollowup, stageLabel, finishSiteVisitForStage, syncSiteVisit, upsertPipelineReminder } from '../services/crm.js';
-import type { SiteVisitSync } from '../services/crm.js';
+import { audit, simplePdf } from '../services/crm.js';
 import { accessibleBooking, accessibleLead, accessiblePlot, projectAccessFor, projectClause, seesAllBookings, seesAllLeads } from '../security/scope.js';
 import { recordAudit } from '../services/audit.js';
 import { parseUpload, sendDocument } from '../services/documents.js';

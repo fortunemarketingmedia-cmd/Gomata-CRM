@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  CalendarCheck,
   CalendarClock,
   CalendarDays,
   CalendarPlus,
@@ -16,7 +15,6 @@ import {
   Download,
   FileSpreadsheet,
   Flame,
-  History,
   Link2,
   MapPin,
   MessageSquare,
@@ -26,11 +24,7 @@ import {
   PhoneCall,
   Save,
   ShieldAlert,
-  Sparkles,
-  ThermometerSnowflake,
-  ThermometerSun,
   Trash2,
-  UserCheck,
   UserPlus,
   UserRound,
   Upload,
@@ -690,19 +684,6 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
   );
 }
 
-function workflowLabel(value: string) {
-  return (
-    ({
-      NEW: 'New Lead',
-      CONTACTED: 'Contacted',
-      FOLLOW_UP: 'Follow-up',
-      SITE_VISIT: 'Site Visit',
-      OFFICE_VISIT: 'Office Visit',
-      WON: 'Closed Won',
-      LOST: 'Closed Lost'
-    } as Record<string, string>)[value] || value
-  );
-}
 
 function sourceLabel(value: string) {
   return (

@@ -1,12 +1,10 @@
-import type { Express, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import type { Express } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute } from '../http.js';
 import { isManager } from '../security/permissions.js';
-import { leadType, leadSource, workflowStatus, contactOutcome, lostReason, pipelineTransition, leadInput, publicLeadInput, leadBatchInput, publicLeadBatchInput, partnerLeadInput, digitalLeadInput, followupInput, directFollowupInput, importRow, cleanContact, businessDay, roleLabel, audit, selectLeadAssignee, responseSlaDueAt, simplePdf, addFollowup, stageLabel, finishSiteVisitForStage, syncSiteVisit, upsertPipelineReminder } from '../services/crm.js';
-import type { SiteVisitSync } from '../services/crm.js';
+import { audit, upsertPipelineReminder } from '../services/crm.js';
 
 export function registerSiteVisitRoutes(app: Express, db: Db) {
   const visitInput=z.object({leadId:z.coerce.number().int().positive(),projectId:z.coerce.number().int().positive().nullable().optional(),plotId:z.coerce.number().int().positive().nullable().optional(),scheduledAt:z.string().datetime(),status:z.enum(['SCHEDULED','CONFIRMED','COMPLETED','CANCELLED','NO_SHOW','RESCHEDULED']).default('SCHEDULED'),notes:z.string().trim().max(1200).default(''),feedback:z.string().trim().max(1200).default(''),customerInterest:z.enum(['HIGH','MEDIUM','LOW','NONE']).nullable().optional(),nextAction:z.string().trim().max(500).default('')});

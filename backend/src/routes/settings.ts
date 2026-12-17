@@ -1,12 +1,10 @@
-import type { Express, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import type { Express } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute } from '../http.js';
 import { isManager } from '../security/permissions.js';
-import { leadType, leadSource, workflowStatus, contactOutcome, lostReason, pipelineTransition, leadInput, publicLeadInput, leadBatchInput, publicLeadBatchInput, partnerLeadInput, digitalLeadInput, followupInput, directFollowupInput, importRow, cleanContact, businessDay, roleLabel, audit, selectLeadAssignee, responseSlaDueAt, simplePdf, addFollowup, stageLabel, finishSiteVisitForStage, syncSiteVisit, upsertPipelineReminder } from '../services/crm.js';
-import type { SiteVisitSync } from '../services/crm.js';
+import { leadType, leadSource, workflowStatus, audit } from '../services/crm.js';
 
 export function registerSettingsRoutes(app: Express, db: Db) {
   app.get('/api/settings',asyncRoute(async(_req,res)=>{const rows=(await db.query<{key:string;value:string}>('SELECT key,value FROM settings')).rows;res.json({settings:Object.fromEntries(rows.map(r=>[r.key,r.value]))});}));

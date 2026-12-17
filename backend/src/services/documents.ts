@@ -32,6 +32,7 @@ const uploadSchema = z.object({
 /** Strips paths, control characters and quotes from a client-supplied file name. */
 export function safeFileName(name: string) {
   const base = name.split(/[\\/]/).pop() || 'document';
+  // eslint-disable-next-line no-control-regex -- control characters are exactly what is being removed
   return base.replace(/[\u0000-\u001f\u007f"<>|*?:]/g, '_').replace(/^\.+/, '').slice(0, 200) || 'document';
 }
 

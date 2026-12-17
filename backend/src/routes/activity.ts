@@ -1,14 +1,11 @@
-import type { Express, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
+import type { Express } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute } from '../http.js';
 import { isManager } from '../security/permissions.js';
-import { leadType, leadSource, workflowStatus, contactOutcome, lostReason, pipelineTransition, leadInput, publicLeadInput, leadBatchInput, publicLeadBatchInput, partnerLeadInput, digitalLeadInput, followupInput, directFollowupInput, importRow, cleanContact, businessDay, roleLabel, audit, selectLeadAssignee, responseSlaDueAt, simplePdf, addFollowup, stageLabel, finishSiteVisitForStage, syncSiteVisit, upsertPipelineReminder } from '../services/crm.js';
-import type { SiteVisitSync } from '../services/crm.js';
+import { leadType, workflowStatus, lostReason, audit, stageLabel, finishSiteVisitForStage, upsertPipelineReminder } from '../services/crm.js';
 import { createDueNotifications } from '../jobs/reminders.js';
-import { buildTransitions, loadStages, stageLabels } from '../pipeline.js';
 
 export function registerActivityRoutes(app: Express, db: Db) {
   app.get('/api/notifications',asyncRoute(async(req,res)=>{await createDueNotifications(db,req.user!.id);await db.query(`INSERT INTO notifications(user_id,event_id,title,message,notification_type,action_url) SELECT e.assigned_to,e.id,CASE e.event_type WHEN 'TASK' THEN 'Task due' WHEN 'MEETING' THEN 'Meeting reminder' ELSE 'Calendar reminder' END,e.title,'CALENDAR','/calendar' FROM calendar_events e WHERE e.assigned_to=$1 AND e.status IN ('PENDING','IN_PROGRESS') AND e.starts_at-(e.reminder_minutes||' minutes')::interval<=CURRENT_TIMESTAMP ON CONFLICT(user_id,event_id) WHERE event_id IS NOT NULL DO NOTHING`,[req.user!.id]);const notes=(await db.query(`SELECT n.*,COALESCE(f.scheduled_at,e.starts_at) scheduled_at,COALESCE(f.lead_id,e.lead_id) lead_id,COALESCE(l.name,f.contact_name) name,COALESCE(l.contact,f.contact_phone) contact FROM notifications n LEFT JOIN followups f ON f.id=n.followup_id LEFT JOIN calendar_events e ON e.id=n.event_id LEFT JOIN leads l ON l.id=COALESCE(f.lead_id,e.lead_id) WHERE n.user_id=$1 ORDER BY n.created_at DESC LIMIT 50`,[req.user!.id])).rows;const unread=Number((await db.query<{count:string}>('SELECT COUNT(*) count FROM notifications WHERE user_id=$1 AND is_read=FALSE',[req.user!.id])).rows[0].count);res.json({notifications:notes,unread});}));

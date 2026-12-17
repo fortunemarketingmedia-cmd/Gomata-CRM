@@ -7,6 +7,7 @@ import { currentContext } from './context.js';
 export type UserRole = 'ADMIN' | 'MANAGER' | 'GRE_EXECUTIVE' | 'SALES_EXECUTIVE';
 export type AuthUser = { id: number; name: string; email: string; phone: string; role: UserRole };
 export type PartnerAuth = { id: number; name: string; company: string; email: string; verification_status: string };
+// eslint-disable-next-line @typescript-eslint/no-namespace -- Express request augmentation must use its namespace
 declare global { namespace Express { interface Request { user?: AuthUser; partner?: PartnerAuth; sessionTokenHash?: string } } }
 
 export const STAFF_COOKIE = 'gomata_session';
