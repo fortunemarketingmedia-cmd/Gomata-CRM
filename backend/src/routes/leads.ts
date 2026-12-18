@@ -102,7 +102,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
   /** Pagination is opt-in (?page=) so existing screens that need every lead keep working. */
   app.get('/api/leads',asyncRoute(async(req,res)=>{const {from,values,sort}=leadFilter(req);const select=`SELECT l.*,u.name assigned_name,ab.name archived_by_name,cp.name channel_partner_name,fs.next_followup ${from} ORDER BY ${sort}`;
     if(req.query.page===undefined){res.json({leads:(await db.query(select,values)).rows});return;}
-    const page=Math.max(1,Math.floor(Number(req.query.page)||1)),pageSize=Math.min(200,Math.max(5,Math.floor(Number(req.query.pageSize)||25)));
+    const page=Math.max(1,Math.floor(Number(req.query.page)||1)),pageSize=Math.min(200,Math.max(1,Math.floor(Number(req.query.pageSize)||25)));
     const total=Number((await db.query<{count:string}>(`SELECT COUNT(*) count ${from}`,values)).rows[0].count);
     const rows=(await db.query(`${select} LIMIT ${pageSize} OFFSET ${(page-1)*pageSize}`,values)).rows;
     res.json({leads:rows,total,page,pageSize,pages:Math.max(1,Math.ceil(total/pageSize))});
@@ -220,7 +220,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
   app.post('/api/leads/:id/whatsapp',asyncRoute(async(req,res)=>{const parsed=z.object({message:z.string().trim().min(1).max(4000)}).safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const lead=await accessibleLead(db,req.user!,String(req.params.id),'l.id,l.name,l.contact,l.whatsapp_number');
     const result=await sendWhatsAppText(db,{leadId:Number(lead.id),to:lead.whatsapp_number||lead.contact,message:parsed.data.message,sentBy:req.user!.id});
     await db.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'WHATSAPP_MESSAGE',$3,$4)",[lead.id,req.user!.id,parsed.data.message,{messageId:result.message.id,status:result.message.delivery_status}]);
-    res.status(result.sent?201:202).json({message:result.message,sent:result.sent,notice:result.notice});
+    res.status(result.sent?201:200).json({message:result.message,sent:result.sent,notice:result.notice});
   }));
 
   app.patch('/api/leads/:id',asyncRoute(async(req,res)=>{

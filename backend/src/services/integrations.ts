@@ -135,7 +135,7 @@ export async function saveAccount(db: Db, provider: Provider, userId: number, in
     if (input.enabled && missing.length) throw new HttpError(400, `Add the missing settings before switching this on: ${missing.join(', ')}`);
     const credentialsChanged = Boolean(hash) || encrypted !== current.secrets_encrypted;
     const status = !input.enabled ? 'DISCONNECTED' : current.status === 'CONNECTED' && current.enabled && !credentialsChanged ? 'CONNECTED' : 'CONFIGURED';
-    const row = (await client.query<any>(`UPDATE integration_accounts SET display_name=$2,enabled=$3,status=$4,webhook_secret_hash=COALESCE($5,webhook_secret_hash),config=$6,secrets_encrypted=$7,
+    const row = (await client.query<any>(`UPDATE integration_accounts SET display_name=$2,enabled=$3,status=$4::varchar,webhook_secret_hash=COALESCE($5,webhook_secret_hash),config=$6,secrets_encrypted=$7,
         last_error=CASE WHEN $4='CONNECTED' THEN last_error ELSE NULL END,last_verified_at=CASE WHEN $4='CONNECTED' THEN last_verified_at ELSE NULL END,updated_by=$8,updated_at=CURRENT_TIMESTAMP WHERE provider=$1 RETURNING *`,
       [provider, input.displayName, input.enabled, status, hash, cleanConfig, encrypted, userId])).rows[0];
     return { account: row, credentialsChanged };
