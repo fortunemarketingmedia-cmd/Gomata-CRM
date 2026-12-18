@@ -19,6 +19,7 @@ import { registerSiteVisitRoutes } from './routes/site-visits.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerInventoryRoutes } from './routes/inventory.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import { configureValidationMessages } from './validation.js';
 
 /**
  * Builds the Express application.
@@ -29,6 +30,7 @@ import { registerSettingsRoutes } from './routes/settings.js';
  * → route module → standard error response.
  */
 export function createApp(db: Db) {
+  configureValidationMessages();
   const app = express();
   const limiters = rateLimiters();
   app.disable('x-powered-by');
