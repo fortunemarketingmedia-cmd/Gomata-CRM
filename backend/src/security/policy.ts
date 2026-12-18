@@ -93,6 +93,7 @@ const rules: Array<[string, string, Access]> = [
   ['GET', '/api/channel-partners/:id/documents', 'partners.kyc'],
   ['POST', '/api/channel-partners/:id/documents', 'partners.kyc'],
   ['PATCH', '/api/commissions/:id', 'commissions.manage'],
+  ['GET', '/api/commissions/:id/events', 'partners.view'],
 
   // Site visits, follow-ups, calendar (scoped to assignee for executives)
   ['GET', '/api/site-visits', 'followups.manage'],

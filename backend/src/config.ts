@@ -22,6 +22,8 @@ export const config = {
   get partnerPublicUrl() { return (process.env.PARTNER_APP_ORIGIN || `${this.publicUrl}/partner-portal`).replace(/\/$/, ''); },
   get sessionDays() { return number(process.env.SESSION_DAYS, 7, 1, 30); },
   get sessionIdleMinutes() { return number(process.env.SESSION_IDLE_MINUTES, 720, 15, 43200); },
+  /** Minimum time a forgot-password reply takes, so known and unknown addresses answer alike. */
+  get resetResponseMs() { return number(process.env.PASSWORD_RESET_RESPONSE_MS, 400, 0, 5000); },
   get resetTokenMinutes() { return number(process.env.PASSWORD_RESET_MINUTES, 30, 5, 1440); },
   get setupTokenHours() { return number(process.env.ACCOUNT_SETUP_HOURS, 72, 1, 336); },
   get maxFailedLogins() { return number(process.env.MAX_FAILED_LOGINS, 5, 3, 20); },

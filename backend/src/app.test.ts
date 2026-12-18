@@ -1070,7 +1070,12 @@ test('customer documents and channel partner payout reporting work end to end',a
   assert.equal(Number(report.body.commissions[0].amount),50000);
   const commissionId=report.body.commissions[0].id;
   assert.equal((await agent.patch(`/api/commissions/${commissionId}`).send({status:'APPROVED'})).status,200);
+  // Phase 2 rule: payouts need a KYC-verified partner and a payout reference.
+  assert.equal((await agent.patch(`/api/commissions/${commissionId}`).send({status:'PAID',reference:'UTR-PAYOUT-001'})).status,409);
+  await db.query("UPDATE channel_partners SET verification_status='VERIFIED' WHERE id=$1",[partner.id]);
+  assert.equal((await agent.patch(`/api/commissions/${commissionId}`).send({status:'PAID'})).status,400);
   assert.equal((await agent.patch(`/api/commissions/${commissionId}`).send({status:'PAID',reference:'UTR-PAYOUT-001'})).status,200);
+  assert.equal((await agent.patch(`/api/commissions/${commissionId}`).send({status:'PAID',reference:'UTR-PAYOUT-002'})).status,409);
   report=await agent.get('/api/channel-partners/report');
   assert.equal(report.body.commissions[0].status,'PAID');
   assert.equal(report.body.commissions[0].reference,'UTR-PAYOUT-001');

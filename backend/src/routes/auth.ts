@@ -12,6 +12,9 @@ import { hashPassword, isKnownDefaultPassword, passwordSchema, randomToken, veri
 import { ROLE_LABELS, isRole, permissionsFor } from '../security/permissions.js';
 import { recordAudit } from '../services/audit.js';
 import { mailConfigured, sendMail } from '../services/mailer.js';
+import { sendLoggedMail } from '../services/integrations.js';
+import { notifyOnce } from '../services/workflow.js';
+import { logger, errorFields } from '../logger.js';
 import { projectAccessFor } from '../security/scope.js';
 import type { rateLimiters } from '../security/middleware.js';
 
@@ -122,30 +125,43 @@ function registerAccountRoutes(app: Express, db: Db, limiters: Limiters, kind: A
     res.json({ success: true, otherSessionsRevoked: revoked });
   }));
 
+  /**
+   * Password recovery answers the same way, in about the same time, whether or
+   * not the address belongs to an account: the database work is quick and the
+   * reply is held to a fixed minimum, while the e-mail is sent after the reply
+   * (delivery is recorded in the e-mail log) so SMTP latency cannot reveal
+   * which addresses exist.
+   */
   app.post(`${base}/forgot-password`, limiters.passwordReset, asyncRoute(async (req, res) => {
+    const started = Date.now();
     const parsed = emailSchema.safeParse(req.body);
     const message = 'If an account exists for that email address, a password reset link has been sent. The link expires in '
       + `${config.resetTokenMinutes} minutes. If nothing arrives, contact your administrator.`;
-    if (!parsed.success) return res.json({ message });
-    const account = (await db.query<any>(`SELECT id,name,email FROM ${meta.table} WHERE LOWER(email)=LOWER($1) AND ${meta.activeClause} ORDER BY id LIMIT 1`, [parsed.data.email])).rows[0];
-    if (account) {
-      const { link } = await issuePasswordToken(db, kind, account.id, 'RESET', null, req.ip || '');
-      await sendMail({
-        to: account.email,
-        subject: 'Reset your Gomata Vision CRM password',
-        text: `Hello ${account.name},\n\nA password reset was requested for your Gomata Vision CRM account. Open this link within ${config.resetTokenMinutes} minutes to choose a new password:\n\n${link}\n\nIf you did not request this, ignore this e-mail; your password stays unchanged.`
-      });
-      if (!mailConfigured()) {
-        // No e-mail delivery: tell administrators so they can issue a reset link from Staff management.
-        const admins = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' AND active=TRUE")).rows;
-        for (const admin of admins) {
-          await db.query("INSERT INTO notifications(user_id,title,message,notification_type,action_url) VALUES ($1,$2,$3,'SECURITY','/settings')",
-            [admin.id, 'Password reset requested', `${account.name} (${kind === 'staff' ? 'staff' : 'channel partner'}) asked to reset their password. Issue a reset link from Settings.`]);
+    let deliver: (() => Promise<unknown>) | null = null;
+    if (parsed.success) {
+      const account = (await db.query<any>(`SELECT id,name,email FROM ${meta.table} WHERE LOWER(email)=LOWER($1) AND ${meta.activeClause} ORDER BY id LIMIT 1`, [parsed.data.email])).rows[0];
+      if (account) {
+        const { link } = await issuePasswordToken(db, kind, account.id, 'RESET', null, req.ip || '');
+        if (mailConfigured()) {
+          deliver = () => sendLoggedMail(db, {
+            to: account.email,
+            subject: 'Reset your Gomata Vision CRM password',
+            text: `Hello ${account.name},\n\nA password reset was requested for your Gomata Vision CRM account. Open this link within ${config.resetTokenMinutes} minutes to choose a new password:\n\n${link}\n\nIf you did not request this, ignore this e-mail; your password stays unchanged.`
+          }, 'PASSWORD_RESET');
+        } else {
+          // No e-mail delivery: tell administrators so they can issue a reset link from Staff management.
+          const admins = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' AND active=TRUE")).rows;
+          for (const admin of admins) {
+            await notifyOnce(db, admin.id, 'SECURITY', 'Password reset requested', `${account.name} (${kind === 'staff' ? 'staff' : 'channel partner'}) asked to reset their password. Issue a reset link from Settings.`, `/settings#reset-${kind}-${account.id}`);
+          }
         }
+        await recordAudit(db, 'PASSWORD_RESET_REQUESTED', meta.entity, account.id, { kind, delivered: mailConfigured() ? 'queued' : false }, { userId: null, partnerId: null, actorType: 'PUBLIC' });
       }
-      await recordAudit(db, 'PASSWORD_RESET_REQUESTED', meta.entity, account.id, { kind, delivered: mailConfigured() }, { userId: null, partnerId: null, actorType: 'PUBLIC' });
     }
+    const wait = config.resetResponseMs - (Date.now() - started);
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     res.json({ message });
+    if (deliver) void deliver().catch(error => logger.error('Password reset e-mail failed', errorFields(error)));
   }));
 
   app.get(`${base}/reset-password/validate`, limiters.resetToken, asyncRoute(async (req, res) => {

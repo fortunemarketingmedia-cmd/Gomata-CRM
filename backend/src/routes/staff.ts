@@ -26,10 +26,11 @@ const updateSchema = z.object({
   email: z.string().trim().toLowerCase().email('Enter a valid email address').max(255).optional(),
   phone: phone.optional(),
   role: z.enum(ROLES).optional(),
-  projectIds: z.array(z.coerce.number().int().positive()).max(200).optional()
+  projectIds: z.array(z.coerce.number().int().positive()).max(200).optional(),
+  acceptingLeads: z.boolean().optional()
 });
 
-const STAFF_COLUMNS = `u.id,u.name,u.email,u.phone,u.role,u.active,u.created_at,u.updated_at,u.last_login_at,u.deactivated_at,u.locked_until,u.password_changed_at,
+const STAFF_COLUMNS = `u.id,u.name,u.email,u.phone,u.role,u.active,u.created_at,u.updated_at,u.last_login_at,u.deactivated_at,u.locked_until,u.password_changed_at,u.accepting_leads,
   COALESCE((SELECT array_agg(a.project_id ORDER BY a.project_id) FROM user_project_access a WHERE a.user_id=u.id),'{}') project_ids,
   (SELECT COUNT(*) FROM leads l WHERE l.assigned_to=u.id AND l.archived_at IS NULL AND l.workflow_status NOT IN ('WON','LOST'))::int open_leads,
   (SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>CURRENT_TIMESTAMP)::int active_sessions`;
@@ -121,14 +122,14 @@ export function registerStaffRoutes(app: Express, db: Db) {
     const emailChanged = Boolean(input.email && input.email !== current.email.toLowerCase());
     const revoked = await transaction(db, async client => {
       await client.query(
-        'UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),phone=COALESCE($3,phone),role=COALESCE($4,role),updated_at=CURRENT_TIMESTAMP WHERE id=$5',
-        [input.name ?? null, input.email ?? null, input.phone !== undefined ? input.phone.replace(/[\s-]/g, '') : null, input.role ?? null, id]
+        'UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),phone=COALESCE($3,phone),role=COALESCE($4,role),accepting_leads=COALESCE($6,accepting_leads),updated_at=CURRENT_TIMESTAMP WHERE id=$5',
+        [input.name ?? null, input.email ?? null, input.phone !== undefined ? input.phone.replace(/[\s-]/g, '') : null, input.role ?? null, id, input.acceptingLeads ?? null]
       );
       if (input.projectIds && projectsChanged) await setProjects(client, id, input.projectIds, req.user!.id);
       // Access changed: end existing sessions so the new rights apply from the next sign-in.
       const count = roleChanged || projectsChanged || emailChanged ? await revokeUserSessions(client, id) : 0;
       await recordAudit(client, 'STAFF_UPDATED', 'USER', id, {
-        changes: Object.fromEntries(Object.entries({ name: input.name, email: input.email, phone: input.phone, role: input.role, projectIds: input.projectIds })
+        changes: Object.fromEntries(Object.entries({ name: input.name, email: input.email, phone: input.phone, role: input.role, projectIds: input.projectIds, accepting_leads: input.acceptingLeads })
           .filter(([key, value]) => value !== undefined && JSON.stringify(value) !== JSON.stringify(key === 'projectIds' ? before.project_ids : (before as any)[key]))),
         before: { name: before.name, email: before.email, phone: before.phone, role: before.role, projectIds: before.project_ids },
         sessionsRevoked: count
