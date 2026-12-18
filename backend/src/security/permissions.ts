@@ -50,6 +50,7 @@ export const PERMISSIONS = {
   'bookings.manage': 'Change booking price, token and status, including cancellation',
   'bookings.steps': 'Update booking onboarding steps',
   'payments.record': 'Record customer payments and download receipts',
+  'payments.reverse': 'Reverse or correct recorded payments and record refunds',
   'booking_documents.manage': 'Upload and download booking documents',
   'integrations.manage': 'Configure lead-source integrations and webhook secrets',
   'settings.view': 'View workspace settings',

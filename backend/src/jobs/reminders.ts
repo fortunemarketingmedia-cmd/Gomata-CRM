@@ -2,6 +2,8 @@ import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { config } from '../config.js';
 import { errorFields, logger } from '../logger.js';
+import { expireHolds } from '../services/inventory-state.js';
+import { retryDueEvents } from '../services/integrations.js';
 
 /** Advisory lock shared by every app instance so only one runs the global sweep at a time. */
 const REMINDER_LOCK_KEY = 72_031_002;
@@ -64,8 +66,13 @@ export async function runReminderSweep(db: Db): Promise<boolean> {
   return transaction(db, async client => {
     const lock = (await client.query<{ locked: boolean }>('SELECT pg_try_advisory_xact_lock($1) AS locked', [REMINDER_LOCK_KEY])).rows[0];
     if (!lock?.locked) return false;
+    await expireHolds(client);
     await createDueNotifications(client);
     return true;
+  }).then(async ran => {
+    // Webhook retries call provider APIs, so they run outside the sweep transaction.
+    if (ran) await retryDueEvents(db).catch(error => logger.error('Webhook retry failed', errorFields(error)));
+    return ran;
   });
 }
 

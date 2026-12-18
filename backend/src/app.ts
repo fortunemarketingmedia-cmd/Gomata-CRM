@@ -38,7 +38,8 @@ export function createApp(db: Db) {
   app.use(requestContextMiddleware);
   app.use(securityHeaders());
   app.use('/api', noStore, cors, csrfGuard, limiters.api, standardizeErrorBodies);
-  app.use(express.json({ limit: '8mb', strict: true }));
+  // Webhook signatures are computed over the exact bytes received, so keep them for /api/webhooks.
+  app.use(express.json({ limit: '8mb', strict: true, verify: (req, _res, buf) => { if ((req as any).url?.startsWith('/api/webhooks/')) (req as any).rawBody = Buffer.from(buf); } }));
   app.use(cookieParser());
   app.param('id', (req, res, next, value) => {
     if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > Number.MAX_SAFE_INTEGER) return res.status(400).json({ error: 'Invalid record identifier' });

@@ -35,6 +35,7 @@ const rules: Array<[string, string, Access]> = [
   ['POST', '/api/public/leads', 'public'],
   ['POST', '/api/public/leads/batch', 'public'],
   ['POST', '/api/leads/capture', 'public'],
+  ['GET', '/api/webhooks/:provider', 'public'],
   ['POST', '/api/webhooks/:provider', 'public'],
 
   // Channel partner portal
@@ -77,6 +78,8 @@ const rules: Array<[string, string, Access]> = [
   ['GET', '/api/campaigns', 'campaigns.view'],
   ['POST', '/api/campaigns', 'campaigns.manage'],
   ['PATCH', '/api/campaigns/:id', 'campaigns.manage'],
+  ['GET', '/api/campaigns/:id', 'campaigns.view'],
+  ['POST', '/api/campaigns/:id/expenses', 'campaigns.manage'],
 
   // Channel partners (staff side)
   ['GET', '/api/channel-partners', 'partners.directory'],
@@ -108,6 +111,11 @@ const rules: Array<[string, string, Access]> = [
   // Integrations
   ['GET', '/api/integrations', 'integrations.manage'],
   ['PUT', '/api/integrations/:provider', 'integrations.manage'],
+  ['GET', '/api/integrations/email', 'integrations.manage'],
+  ['POST', '/api/integrations/email/test', 'integrations.manage'],
+  ['POST', '/api/integrations/events/:id/retry', 'integrations.manage'],
+  ['POST', '/api/integrations/:provider/test', 'integrations.manage'],
+  ['GET', '/api/integrations/:provider/events', 'integrations.manage'],
 
   // Leads and pipeline
   ['GET', '/api/pipeline', 'leads.view'],
@@ -118,6 +126,8 @@ const rules: Array<[string, string, Access]> = [
   ['DELETE', '/api/pipeline-stages/:key', 'pipeline.configure'],
   ['GET', '/api/leads/check-contact/:contact', 'leads.create'],
   ['GET', '/api/leads/documents/:id/download', 'leads.view'],
+  ['GET', '/api/leads/export', 'leads.view'],
+  ['POST', '/api/leads/bulk-assign', 'leads.assign'],
   ['GET', '/api/leads', 'leads.view'],
   ['POST', '/api/leads', 'leads.create'],
   ['POST', '/api/leads/batch', 'leads.create'],
@@ -130,6 +140,8 @@ const rules: Array<[string, string, Access]> = [
   ['POST', '/api/leads/:id/whatsapp', 'leads.edit'],
   ['POST', '/api/leads/:id/remarks', 'leads.edit'],
   ['POST', '/api/leads/:id/followups', 'followups.manage'],
+  ['POST', '/api/leads/:id/assign', 'leads.assign'],
+  ['POST', '/api/leads/:id/restore', 'leads.delete'],
 
   // Inventory, bookings and collections
   ['GET', '/api/inventory/projects', 'inventory.view'],
@@ -149,6 +161,9 @@ const rules: Array<[string, string, Access]> = [
   ['PATCH', '/api/inventory/bookings/:id', 'bookings.manage'],
   ['PATCH', '/api/inventory/booking-steps/:id', 'bookings.steps'],
   ['POST', '/api/inventory/bookings/:id/payments', 'payments.record'],
+  ['POST', '/api/inventory/bookings/:id/cancel', 'bookings.manage'],
+  ['POST', '/api/inventory/bookings/:id/refunds', 'payments.reverse'],
+  ['POST', '/api/inventory/payments/:id/reverse', 'payments.reverse'],
   ['POST', '/api/inventory/bookings/:id/documents', 'booking_documents.manage'],
   ['GET', '/api/inventory/documents/:id/download', 'booking_documents.manage'],
   ['GET', '/api/inventory/payments/:id/receipt', 'bookings.view'],

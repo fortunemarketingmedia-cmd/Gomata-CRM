@@ -68,21 +68,34 @@ export const roleLabel = (role:string) => ({ADMIN:'Administrator',MANAGER:'Manag
 /** Audit helper kept for the existing call sites; the actor comes from the request context (see services/audit.ts). */
 export async function audit(db:Db,_userId:number,action:string,entityType:string,entityId:number,metadata:unknown={}){await recordAudit(db,action,entityType,entityId,metadata);}
 
+/**
+ * Automatic lead assignment.
+ *  1. Project assignment rules (project_sales_assignments, highest priority first).
+ *  2. Otherwise the executive with the fewest open leads (walk-ins prefer GRE).
+ * Only active staff who are accepting new leads (users.accepting_leads) and who
+ * can work the lead's project (no user_project_access rows, or a row for it)
+ * are eligible. Falls back to an administrator/manager so a lead is never lost.
+ */
 export async function selectLeadAssignee(db:Db,projectId?:number|null,source?:string){
+  const projectOk=`(NOT EXISTS (SELECT 1 FROM user_project_access a WHERE a.user_id=u.id) OR $1::bigint IS NULL OR EXISTS (SELECT 1 FROM user_project_access a WHERE a.user_id=u.id AND a.project_id=$1::bigint))`;
   if(projectId){
-    const mapped=(await db.query<any>(`SELECT u.id FROM project_sales_assignments psa JOIN users u ON u.id=psa.user_id AND u.active=TRUE
+    const mapped=(await db.query<any>(`SELECT u.id FROM project_sales_assignments psa JOIN users u ON u.id=psa.user_id AND u.active=TRUE AND u.accepting_leads=TRUE
       LEFT JOIN leads l ON l.assigned_to=u.id AND l.archived_at IS NULL AND l.workflow_status NOT IN ('WON','LOST')
-      WHERE psa.project_id=$1 GROUP BY u.id,psa.priority ORDER BY psa.priority DESC,COUNT(l.id),u.id LIMIT 1`,[projectId])).rows[0];
+      WHERE psa.project_id=$1 AND ${projectOk} GROUP BY u.id,psa.priority ORDER BY psa.priority DESC,COUNT(l.id),u.id LIMIT 1`,[projectId])).rows[0];
     if(mapped)return Number(mapped.id);
   }
   const preferred=source==='WALK_IN'?"('GRE_EXECUTIVE','SALES_EXECUTIVE')":"('SALES_EXECUTIVE','GRE_EXECUTIVE')";
   const executive=(await db.query<any>(`SELECT u.id FROM users u LEFT JOIN leads l ON l.assigned_to=u.id AND l.archived_at IS NULL AND l.workflow_status NOT IN ('WON','LOST')
-    WHERE u.active=TRUE AND u.role IN ${preferred} GROUP BY u.id ORDER BY COUNT(l.id),MIN(u.created_at),u.id LIMIT 1`)).rows[0];
+    WHERE u.active=TRUE AND u.accepting_leads=TRUE AND u.role IN ${preferred} AND ${projectOk} GROUP BY u.id ORDER BY COUNT(l.id),MIN(u.created_at),u.id LIMIT 1`,[projectId||null])).rows[0];
   if(executive)return Number(executive.id);
-  const fallback=(await db.query<any>("SELECT id FROM users WHERE active=TRUE ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'MANAGER' THEN 2 ELSE 3 END,id LIMIT 1")).rows[0];
+  const fallback=(await db.query<any>("SELECT id FROM users WHERE active=TRUE AND role IN ('ADMIN','MANAGER') ORDER BY accepting_leads DESC,CASE role WHEN 'ADMIN' THEN 1 ELSE 2 END,id LIMIT 1")).rows[0]
+    ||(await db.query<any>('SELECT id FROM users WHERE active=TRUE ORDER BY id LIMIT 1')).rows[0];
   if(!fallback)throw Object.assign(new Error('No active CRM user is available for lead assignment'),{status:503});
   return Number(fallback.id);
 }
+
+/** Resolves a project name (as stored on leads.project_name) to its id. */
+export async function projectIdByName(db:Db,name?:string|null){if(!name)return null;const row=(await db.query<any>('SELECT id FROM realestate_projects WHERE LOWER(name)=LOWER($1) LIMIT 1',[name])).rows[0];return row?Number(row.id):null;}
 
 export async function responseSlaDueAt(db:Db){
   const row=(await db.query<{value:string}>("SELECT value FROM settings WHERE key='lead_response_sla_minutes'")).rows[0];

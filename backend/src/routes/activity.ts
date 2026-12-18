@@ -5,7 +5,8 @@ import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute } from '../http.js';
 import { isManager } from '../security/permissions.js';
-import { leadType, workflowStatus, lostReason, audit, stageLabel, finishSiteVisitForStage, upsertPipelineReminder } from '../services/crm.js';
+import { audit } from '../services/crm.js';
+import { completeFollowup, followupOutcome } from './leads.js';
 import { createDueNotifications } from '../jobs/reminders.js';
 
 export function registerActivityRoutes(app: Express, db: Db) {
@@ -24,48 +25,5 @@ export function registerActivityRoutes(app: Express, db: Db) {
   app.patch('/api/calendar/events/:id',asyncRoute(async(req,res)=>{const current=(await db.query<any>(`SELECT * FROM calendar_events WHERE id=$1${isManager(req.user!.role)?'':' AND (assigned_to=$2 OR created_by=$2)'}`,isManager(req.user!.role)?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!current)return res.status(404).json({error:'Calendar item not found'});const parsed=patchOf(calendarEventBase).extend({status:z.enum(['PENDING','IN_PROGRESS','COMPLETED','CANCELLED']).optional()}).safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d:any=parsed.data;const assigned=d.assignedTo??current.assigned_to;if(!isManager(req.user!.role)&&assigned!==current.assigned_to)return res.status(403).json({error:'Only managers can reassign work'});await db.query(`UPDATE calendar_events SET title=COALESCE($1,title),description=COALESCE($2,description),event_type=COALESCE($3,event_type),starts_at=COALESCE($4,starts_at),ends_at=CASE WHEN $5::boolean THEN $6::timestamptz ELSE ends_at END,all_day=COALESCE($7,all_day),assigned_to=$8,lead_id=CASE WHEN $9::boolean THEN $10::bigint ELSE lead_id END,location=COALESCE($11,location),priority=COALESCE($12,priority),reminder_minutes=COALESCE($13,reminder_minutes),status=COALESCE($14,status),completed_at=CASE WHEN $14='COMPLETED' THEN CURRENT_TIMESTAMP WHEN $14 IS NOT NULL THEN NULL ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=$15`,[d.title,d.description,d.eventType,d.startsAt,Object.hasOwn(d,'endsAt'),d.endsAt,d.allDay,assigned,Object.hasOwn(d,'leadId'),d.leadId,d.location,d.priority,d.reminderMinutes,d.status,req.params.id]);await db.query('DELETE FROM notifications WHERE event_id=$1',[req.params.id]);if(assigned!==current.assigned_to)await db.query("INSERT INTO notifications(user_id,title,message,notification_type,action_url) VALUES ($1,'Work reassigned',$2,'ASSIGNMENT','/calendar')",[assigned,`${d.title||current.title} — assigned by ${req.user!.name}`]);res.json({event:(await db.query('SELECT * FROM calendar_events WHERE id=$1',[req.params.id])).rows[0]});}));
   app.delete('/api/calendar/events/:id',asyncRoute(async(req,res)=>{const item=(await db.query<any>(`SELECT * FROM calendar_events WHERE id=$1${isManager(req.user!.role)?'':' AND (assigned_to=$2 OR created_by=$2)'}`,isManager(req.user!.role)?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!item)return res.status(404).json({error:'Calendar item not found'});if(item.event_type==='SITE_VISIT')return res.status(409).json({error:'Manage connected site visits from the Site Visits module'});await transaction(db,async client=>{await client.query('DELETE FROM calendar_events WHERE id=$1',[item.id]);await audit(client,req.user!.id,'CALENDAR_EVENT_DELETED','CALENDAR_EVENT',item.id,{title:item.title,eventType:item.event_type});});res.status(204).end();}));
 
-  app.post('/api/followups/:id/action',asyncRoute(async(req,res)=>{
-    const parsed=z.object({remark:z.string().trim().min(1,'An outcome remark is required').max(1000),leadType:leadType.optional(),nextStage:workflowStatus.optional(),scheduledAt:z.string().datetime().optional(),projectName:z.string().trim().max(150).optional(),lostReason:lostReason.optional(),lostReasonDetail:z.string().trim().max(250).optional()}).safeParse(req.body);
-    if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});
-    const item=(await db.query<any>(`SELECT * FROM followups WHERE id=$1 AND status='PENDING'${isManager(req.user!.role)?'':' AND assigned_to=$2'}`,isManager(req.user!.role)?[req.params.id]:[req.params.id,req.user!.id])).rows[0];
-    if(!item)return res.status(404).json({error:'Pending follow-up not found'});
-    if(!item.lead_id){
-      const next=parsed.data.nextStage;
-      if(next&&next!=='FOLLOW_UP')return res.status(400).json({error:'A standalone follow-up can only be completed or scheduled again'});
-      if(next==='FOLLOW_UP'&&!parsed.data.scheduledAt)return res.status(400).json({error:'Choose the next follow-up date and time'});
-      if(parsed.data.scheduledAt&&new Date(parsed.data.scheduledAt).getTime()<Date.now()-60000)return res.status(400).json({error:'Next action time must be in the future'});
-      await transaction(db,async client=>{
-        await client.query("UPDATE followups SET status='COMPLETED',completed_at=CURRENT_TIMESTAMP,completion_remark=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2",[parsed.data.remark,item.id]);
-        await client.query('UPDATE notifications SET is_read=TRUE WHERE followup_id=$1',[item.id]);
-        if(next==='FOLLOW_UP')await client.query('INSERT INTO followups(lead_id,contact_name,contact_phone,standalone_lead_type,assigned_to,scheduled_at,remark,created_by) VALUES (NULL,$1,$2,$3,$4,$5,$6,$7)',[item.contact_name,item.contact_phone,parsed.data.leadType||item.standalone_lead_type,item.assigned_to,parsed.data.scheduledAt,parsed.data.remark,req.user!.id]);
-        await audit(client,req.user!.id,'FOLLOWUP_COMPLETED','FOLLOWUP',item.id,{standalone:true,nextStage:next,scheduledAt:parsed.data.scheduledAt});
-      });
-      return res.json({success:true});
-    }
-    const current=(await db.query<any>('SELECT * FROM leads WHERE id=$1 AND archived_at IS NULL',[item.lead_id])).rows[0];
-    if(!current)return res.status(404).json({error:'Lead not found'});
-    const next=parsed.data.nextStage;
-    const allowed:Record<string,string[]>={FOLLOW_UP:['FOLLOW_UP','QUALIFIED','SITE_VISIT','OFFICE_VISIT','NEGOTIATION','LOST'],SITE_VISIT:['FOLLOW_UP','SITE_VISIT','SITE_VISIT_COMPLETED','LOST'],SITE_VISIT_COMPLETED:['FOLLOW_UP','NEGOTIATION','LOST'],OFFICE_VISIT:['FOLLOW_UP','NEGOTIATION','LOST'],NEGOTIATION:['FOLLOW_UP','BOOKING_PENDING','LOST'],BOOKING_PENDING:['NEGOTIATION','WON','LOST']};
-    if(next&&!allowed[current.workflow_status]?.includes(next))return res.status(400).json({error:`Choose a valid next action after ${stageLabel(current.workflow_status)}`});
-    if(next&&['FOLLOW_UP','SITE_VISIT','OFFICE_VISIT'].includes(next)&&!parsed.data.scheduledAt)return res.status(400).json({error:'Choose the next action date and time'});
-    if(parsed.data.scheduledAt&&new Date(parsed.data.scheduledAt).getTime()<Date.now()-60000)return res.status(400).json({error:'Next action time must be in the future'});
-    if(next==='SITE_VISIT'&&!parsed.data.projectName)return res.status(400).json({error:'Project is required for a site visit'});
-    if(next==='LOST'&&!parsed.data.lostReason)return res.status(400).json({error:'Choose a lost reason'});
-    if(next==='LOST'&&parsed.data.lostReason==='OTHER'&&!parsed.data.lostReasonDetail)return res.status(400).json({error:'Describe the other lost reason'});
-    await transaction(db,async client=>{
-      await client.query("UPDATE followups SET status='COMPLETED',completed_at=CURRENT_TIMESTAMP,completion_remark=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2",[parsed.data.remark,item.id]);
-      await client.query('UPDATE notifications SET is_read=TRUE WHERE followup_id=$1',[item.id]);
-      await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'FOLLOWUP_COMPLETED',$3)",[item.lead_id,req.user!.id,parsed.data.remark]);
-      if(parsed.data.leadType&&current.lead_type!==parsed.data.leadType){await client.query('UPDATE leads SET lead_type=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2',[parsed.data.leadType,item.lead_id]);await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'TYPE_CHANGED',$3)",[item.lead_id,req.user!.id,`Lead type changed from ${current.lead_type} to ${parsed.data.leadType}`]);}
-      if(next){
-        const metadata={fromStage:current.workflow_status,toStage:next,scheduledAt:parsed.data.scheduledAt,projectName:parsed.data.projectName,lostReason:parsed.data.lostReason,lostReasonDetail:parsed.data.lostReasonDetail,completedFollowupId:item.id};
-        await client.query(`UPDATE leads SET workflow_status=$1::varchar,status=$2,lost_reason=$3,lost_reason_detail=$4,project_name=COALESCE($5,project_name),site_visit_at=CASE WHEN $1::varchar='SITE_VISIT' THEN $6::timestamptz ELSE site_visit_at END,office_visit_at=CASE WHEN $1::varchar='OFFICE_VISIT' THEN $6::timestamptz ELSE office_visit_at END,pipeline_updated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$7`,[next,next==='WON'?'CONVERTED':next==='LOST'?'INACTIVE':'ACTIVE',next==='LOST'?parsed.data.lostReason:null,next==='LOST'?parsed.data.lostReasonDetail||null:null,parsed.data.projectName||null,parsed.data.scheduledAt||null,item.lead_id]);
-        await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'STAGE_CHANGED',$3,$4)",[item.lead_id,req.user!.id,`${stageLabel(current.workflow_status)} → ${stageLabel(next)} — ${parsed.data.remark}`,metadata]);
-        if(['FOLLOW_UP','SITE_VISIT','OFFICE_VISIT'].includes(next))await upsertPipelineReminder(client,item.lead_id,current.assigned_to,req.user!.id,next as 'FOLLOW_UP'|'SITE_VISIT'|'OFFICE_VISIT',parsed.data.scheduledAt!,parsed.data.remark);
-        if(current.workflow_status==='SITE_VISIT'&&next!=='SITE_VISIT')await finishSiteVisitForStage(client,item.lead_id,next);
-      }
-      await audit(client,req.user!.id,'FOLLOWUP_COMPLETED','FOLLOWUP',item.id,{leadId:item.lead_id,nextStage:next,scheduledAt:parsed.data.scheduledAt});
-    });
-    res.json({success:true});
-  }));
+  app.post('/api/followups/:id/action',asyncRoute(async(req,res)=>{const parsed=followupOutcome.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});await completeFollowup(db,req.user!,String(req.params.id),parsed.data);res.json({success:true});}));
 }
