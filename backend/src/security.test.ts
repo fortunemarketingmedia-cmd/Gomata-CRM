@@ -480,9 +480,9 @@ test('restarts and repeated migrations never change existing records', async () 
 
   const result = await runMigrations(pool);
   assert.deepEqual(result.applied, []);
-  assert.deepEqual(result.skipped, ['001', '002']);
+  assert.deepEqual(result.skipped, ['001', '002', '003']);
   const versions = (await db.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version);
-  assert.deepEqual(versions, ['001', '002']);
+  assert.deepEqual(versions, ['001', '002', '003']);
   // A migration that was edited after being applied is detected.
   await db.query("UPDATE schema_migrations SET checksum='tampered' WHERE version='002'");
   await assert.rejects(runMigrations(pool), /checksum/i);

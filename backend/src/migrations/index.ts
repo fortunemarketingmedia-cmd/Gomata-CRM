@@ -4,12 +4,13 @@ import type { Db } from '../db.js';
 import type { Migration } from './types.js';
 import { migration001 } from './001_baseline.js';
 import { migration002 } from './002_phase1_security.js';
+import { migration003 } from './003_phase2_workflows.js';
 
 /**
  * Ordered list of every migration. Append new migrations here; never edit or
  * reorder an existing entry once it has been applied anywhere.
  */
-export const migrations: Migration[] = [migration001, migration002];
+export const migrations: Migration[] = [migration001, migration002, migration003];
 
 /** Arbitrary constant shared by every process that may run migrations. */
 const MIGRATION_LOCK_KEY = 72_031_001;

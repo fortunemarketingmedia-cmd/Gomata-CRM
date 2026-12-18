@@ -39,6 +39,7 @@ export function errorHandler(err: any, req: Request, res: Response, _next: NextF
   if (err instanceof HttpError) { status = err.status; message = err.message; code = err.code; details = err.details; }
   else if (err?.type === 'entity.too.large') { status = 413; message = 'The request is too large'; code = 'PAYLOAD_TOO_LARGE'; }
   else if (err instanceof SyntaxError || err?.type === 'entity.parse.failed') { status = 400; message = 'Invalid JSON request'; code = 'INVALID_JSON'; }
+  else if (err?.code === 'GV409') { status = 409; message = err.message; code = 'CONFLICT'; }
   else if (err?.code === '23505') { status = 409; message = 'A record with those unique details already exists'; code = 'DUPLICATE'; }
   else if (err?.code === '23503') { status = 409; message = 'This record is linked to other records and cannot be changed this way'; code = 'REFERENCE_CONFLICT'; }
   else if (err?.code === '23514' || err?.code === '22P02' || err?.code === '22001') { status = 400; message = 'One or more values are not valid'; code = 'VALIDATION_ERROR'; }
