@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../components/Toast';
 import { QRCodeModal } from '../components/QRCodeModal';
 import { StaffPanel, AuditLogPanel, ChangePasswordPanel } from '../components/StaffSettings';
+import { IntegrationsPanel } from '../components/IntegrationsPanel';
 
 const roleName:Record<string,string>={ADMIN:'Administrator',MANAGER:'Manager',GRE_EXECUTIVE:'GRE Executive',SALES_EXECUTIVE:'Sales Executive'};
 const initial={company_name:'Gomata Vision LLP',reminder_minutes:15,task_reminder_minutes:30,meeting_reminder_minutes:60,lead_response_sla_minutes:30,partner_lead_lock_days:60,default_area_unit:'SQ_FT',default_max_investors:1,default_token_percent:5,default_lead_type:'WARM',default_lead_source:'WALK_IN',default_workflow_status:'NEW',allow_backdated_entries:true,show_overdue_banner:true,dashboard_recent_limit:7};
@@ -52,7 +53,7 @@ export function SettingsPage(){
 
         {active==='audit'&&can('audit.view')&&<SettingPanel icon={<History/>} title="Audit log" description="Sign-ins, permission changes, KYC, booking and payment activity."><AuditLogPanel/></SettingPanel>}
 
-        {active==='integrations'&&can('integrations.manage')&&<SettingPanel icon={<Link2/>} title="Lead source integrations" description="Securely connect advertising, website and messaging platforms."><IntegrationsPanel/></SettingPanel>}
+        {active==='integrations'&&can('integrations.manage')&&<SettingPanel icon={<Link2/>} title="Lead source integrations" description="Connect Meta Lead Ads, Google Ads lead forms, website forms, WhatsApp Business and e-mail. Nothing is shown as connected until it is verified."><IntegrationsPanel/></SettingPanel>}
 
         {active==='dashboard'&&<SettingPanel icon={<LayoutDashboard/>} title="Dashboard" description="Choose how much recent operational information is shown.">{canManage?<label>Recent leads to display<input type="number" min="3" max="20" value={form.dashboard_recent_limit} onChange={e=>set('dashboard_recent_limit',Number(e.target.value))}/><small>Choose between 3 and 20 records.</small></label>:<ReadOnly/>}</SettingPanel>}
 
@@ -69,8 +70,6 @@ function SettingPanel({icon,title,description,children}:{icon:React.ReactNode;ti
 function Toggle({checked,onChange,title,description}:{checked:boolean;onChange:(value:boolean)=>void;title:string;description:string}){return <label className="toggle-row"><span><strong>{title}</strong><small>{description}</small></span><input type="checkbox" checked={checked} onChange={e=>onChange(e.target.checked)}/><i/></label>}
 function ReadOnly(){return <div className="restricted-settings"><CircleUserRound/><h3>View-only access</h3><p>An administrator or manager can change workspace configuration.</p></div>}
 
-type Integration={provider:string;display_name:string;enabled:boolean;status:string;has_secret:boolean;last_event_at?:string|null;last_error?:string|null};
-function IntegrationsPanel(){const[items,setItems]=useState<Integration[]>([]);const[secret,setSecret]=useState<Record<string,string>>({});const toast=useToast();const load=()=>api<{integrations:Integration[]}>('/integrations').then(r=>setItems(r.integrations)).catch(e=>toast.show(e.message,'error'));useEffect(()=>{void load()},[]);const save=async(item:Integration)=>{try{await api(`/integrations/${item.provider}`,{method:'PUT',body:JSON.stringify({enabled:!item.enabled,displayName:item.display_name,webhookSecret:secret[item.provider]||undefined,config:{}})});toast.show(`${item.display_name} ${item.enabled?'disabled':'enabled'}`);setSecret(x=>({...x,[item.provider]:''}));void load()}catch(e:any){toast.show(e.message,'error')}};return <div className="integration-list"><div className="integration-note"><Link2/><span><strong>Integration-ready webhooks</strong><small>Enable a provider and set a private secret of at least 12 characters. The secret is stored only as a secure hash.</small></span></div>{items.map(item=><article key={item.provider}><div><span className="integration-logo">{item.provider.slice(0,2)}</span><span><strong>{item.display_name}</strong><small>{item.enabled?`${item.status}${item.last_event_at?` · Last lead ${fmtDateTime(item.last_event_at)}`:''}`:'Disconnected'}</small></span></div><label>Webhook secret<input type="password" placeholder={item.has_secret?'Secret already configured':'At least 12 characters'} value={secret[item.provider]||''} onChange={e=>setSecret(x=>({...x,[item.provider]:e.target.value}))}/></label><button type="button" className={item.enabled?'secondary':'primary'} onClick={()=>void save(item)}>{item.enabled?'Disconnect':'Connect'}</button>{item.last_error&&<small className="integration-error">{item.last_error}</small>}</article>)}</div>}
 
 type ImportResult={imported:number;total:number;duplicates:Array<{row:number;contact:string;name:string}>;errors:Array<{row:number;error:string}>};
 function SettingsDataTools({canImport}:{canImport:boolean}){

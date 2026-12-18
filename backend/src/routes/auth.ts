@@ -11,7 +11,7 @@ import {
 import { hashPassword, isKnownDefaultPassword, passwordSchema, randomToken, verifyPassword } from '../security/passwords.js';
 import { ROLE_LABELS, isRole, permissionsFor } from '../security/permissions.js';
 import { recordAudit } from '../services/audit.js';
-import { mailConfigured, sendMail } from '../services/mailer.js';
+import { mailConfigured } from '../services/mailer.js';
 import { sendLoggedMail } from '../services/integrations.js';
 import { notifyOnce } from '../services/workflow.js';
 import { logger, errorFields } from '../logger.js';

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Edit3, KeyRound, LockKeyhole, LogOut, ShieldCheck, UserCheck, UserPlus, UserX, X } from '../icons';
+import { Copy, Edit3, KeyRound, LockKeyhole, LogOut, ShieldCheck, UserCheck, ShieldAlert, UserPlus, UserX, X } from '../icons';
 import { api, fmtDateTime } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from './Toast';
@@ -8,7 +8,7 @@ import { useToast } from './Toast';
 type Role = 'ADMIN' | 'MANAGER' | 'GRE_EXECUTIVE' | 'SALES_EXECUTIVE';
 type Staff = {
   id: number; name: string; email: string; phone: string; role: Role; role_label: string; active: boolean;
-  last_login_at: string | null; locked_until: string | null; project_ids: number[]; open_leads: number; active_sessions: number;
+  last_login_at: string | null; locked_until: string | null; project_ids: number[]; open_leads: number; active_sessions: number; accepting_leads?: boolean;
 };
 type Project = { id: number; name: string };
 type LinkNotice = { title: string; link: string; expiresAt: string; emailed: boolean };
@@ -110,6 +110,13 @@ export function StaffPanel() {
       await load();
     } catch (error: any) { toast.show(error.message, 'error'); }
   };
+  const toggleLeads = async (member: Staff) => {
+    try {
+      await api(`/staff/${member.id}`, { method: 'PATCH', body: JSON.stringify({ acceptingLeads: member.accepting_leads === false }) });
+      toast.show(member.accepting_leads === false ? `${member.name} will receive new leads again` : `${member.name} will not receive auto-assigned leads`);
+      await load();
+    } catch (error: any) { toast.show(error.message, 'error'); }
+  };
   return (
     <div className="staff-admin">
       <div className="staff-admin-head">
@@ -122,12 +129,13 @@ export function StaffPanel() {
           const locked = member.locked_until && new Date(member.locked_until) > new Date();
           return <tr key={member.id}>
             <td><strong>{member.name}{member.id === user?.id ? ' (you)' : ''}</strong><small>{member.email}</small></td>
-            <td>{member.role_label}<small>{member.open_leads} open lead{member.open_leads === 1 ? '' : 's'}</small></td>
+            <td>{member.role_label}<small>{member.open_leads} open lead{member.open_leads === 1 ? '' : 's'}{member.accepting_leads === false ? ' · not taking new leads' : ''}</small></td>
             <td>{member.role === 'ADMIN' || !member.project_ids.length ? <span className="muted">All projects</span> : member.project_ids.map(id => projectName.get(id) || `#${id}`).join(', ')}</td>
             <td><b className={`inventory-status ${member.active ? (locked ? 'blocked' : 'active') : 'cancelled'}`}>{member.active ? (locked ? 'Locked' : 'Active') : 'Deactivated'}</b><small>{member.active_sessions} active session{member.active_sessions === 1 ? '' : 's'}</small></td>
             <td>{member.last_login_at ? fmtDateTime(member.last_login_at) : <span className="muted">Never</span>}</td>
             {manage && <td><div className="row-actions">
               <button type="button" title="Edit" onClick={() => setEditing(member)}><Edit3 /></button>
+              {member.active && <button type="button" title={member.accepting_leads === false ? 'Resume auto-assigned leads' : 'Pause auto-assigned leads (leave, busy)'} onClick={() => void toggleLeads(member)}>{member.accepting_leads === false ? <UserCheck /> : <ShieldAlert />}</button>}
               {member.id !== user?.id && member.active && <button type="button" title="Issue password reset link" onClick={() => void act(member, 'reset-password')}><KeyRound /></button>}
               {member.active_sessions > 0 && member.id !== user?.id && <button type="button" title="Sign out everywhere" onClick={() => void act(member, 'revoke-sessions')}><LogOut /></button>}
               {member.id !== user?.id && (member.active

@@ -7,6 +7,9 @@ import { runMigrations } from './migrations/index.js';
 const { Pool, types } = pg;
 
 types.setTypeParser(20, value => Number(value));
+// DATE columns (booking, payment, refund, expense dates) are calendar days, not instants: keep them as
+// 'YYYY-MM-DD' so they never shift by the server's or the browser's time zone.
+types.setTypeParser(1082, value => value);
 
 export interface Db {
   query<R extends QueryResultRow = any>(text: string, values?: unknown[]): Promise<QueryResult<R>>;

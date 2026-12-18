@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -215,7 +216,7 @@ export function AppShell() {
         </header>
 
         <main className="page">
-          <Outlet />
+          <Suspense fallback={<div className="loading">Loading…</div>}><Outlet /></Suspense>
         </main>
         <div className="powered-by">
           Powered by <strong>Fortech</strong>

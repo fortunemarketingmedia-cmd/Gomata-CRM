@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import '@fontsource/manrope/400.css';
 import '@fontsource/manrope/500.css';
@@ -9,26 +9,28 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './components/Toast';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { LeadsPage } from './pages/LeadsPage';
-import { LeadDetailPage } from './pages/LeadDetailPage';
-import { FollowupsPage } from './pages/FollowupsPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SalesPipelinePage } from './pages/SalesPipelinePage';
-import { PublicLeadFormPage } from './pages/PublicLeadFormPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { PlotDetailPage } from './pages/PlotDetailPage';
-import { BookingDetailPage } from './pages/BookingDetailPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { CampaignsPage } from './pages/CampaignsPage';
-import { SiteVisitsPage } from './pages/SiteVisitsPage';
-import { ChannelPartnersPage } from './pages/ChannelPartnersPage';
-import { PartnerPortalPage } from './pages/PartnerPortalPage';
 import './styles.css';
+
+// Each page is its own chunk, so the first load only fetches the shell and the page being opened.
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const LeadsPage = lazy(() => import('./pages/LeadsPage').then(m => ({ default: m.LeadsPage })));
+const LeadDetailPage = lazy(() => import('./pages/LeadDetailPage').then(m => ({ default: m.LeadDetailPage })));
+const FollowupsPage = lazy(() => import('./pages/FollowupsPage').then(m => ({ default: m.FollowupsPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const SalesPipelinePage = lazy(() => import('./pages/SalesPipelinePage').then(m => ({ default: m.SalesPipelinePage })));
+const PublicLeadFormPage = lazy(() => import('./pages/PublicLeadFormPage').then(m => ({ default: m.PublicLeadFormPage })));
+const CalendarPage = lazy(() => import('./pages/CalendarPage').then(m => ({ default: m.CalendarPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then(m => ({ default: m.InventoryPage })));
+const PlotDetailPage = lazy(() => import('./pages/PlotDetailPage').then(m => ({ default: m.PlotDetailPage })));
+const BookingDetailPage = lazy(() => import('./pages/BookingDetailPage').then(m => ({ default: m.BookingDetailPage })));
+const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then(m => ({ default: m.CampaignsPage })));
+const SiteVisitsPage = lazy(() => import('./pages/SiteVisitsPage').then(m => ({ default: m.SiteVisitsPage })));
+const ChannelPartnersPage = lazy(() => import('./pages/ChannelPartnersPage').then(m => ({ default: m.ChannelPartnersPage })));
+const PartnerPortalPage = lazy(() => import('./pages/PartnerPortalPage').then(m => ({ default: m.PartnerPortalPage })));
 
 function Protected() {
   const { user, loading } = useAuth();
@@ -68,7 +70,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
-          <ErrorBoundary><Routes>
+          <ErrorBoundary><Suspense fallback={<div className="loading">Loading…</div>}><Routes>
             {/* Public routes */}
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/qr-lead" element={<PublicLeadFormPage />} />
@@ -96,7 +98,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes></ErrorBoundary>
+          </Routes></Suspense></ErrorBoundary>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>}

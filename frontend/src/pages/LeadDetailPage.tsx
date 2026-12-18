@@ -83,7 +83,7 @@ export function LeadDetailPage() {
   const [query] = useSearchParams();
   const { user } = useAuth();
   const canManage = user?.role === 'ADMIN' || user?.role === 'MANAGER';
-  const deleteLead=async()=>{if(!data||!window.confirm(`Delete ${data.lead.name}? This removes the lead from active CRM lists.`))return;try{await api(`/leads/${data.lead.id}`,{method:'DELETE'});toast.show('Lead deleted');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
+  const deleteLead=async()=>{if(!data)return;const reason=window.prompt(`Archive ${data.lead.name}? The lead leaves active lists, its reminders and visits are cancelled and any unit hold is released. An administrator or manager can restore it from Archived leads.\n\nReason for archiving:`,'');if(reason===null)return;if(reason.trim().length<3){toast.show('Give a reason for archiving the lead','error');return}try{await api(`/leads/${data.lead.id}`,{method:'DELETE',body:JSON.stringify({reason:reason.trim()})});toast.show('Lead archived');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
 
   const load = () =>
     api<Details>(`/leads/${id}`)
