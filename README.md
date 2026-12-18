@@ -23,7 +23,7 @@ The backend uses PostgreSQL exclusively. There is no SQLite, JSON-file, browser-
 
 ## Local setup
 
-Requirements: Node.js 20.18–22, npm 10+, and PostgreSQL (client tools of the same major version for backups).
+Requirements: Node.js 24 LTS (recommended and verified; 20.18 or later is accepted), npm 10+, and PostgreSQL (client tools of the same major version for backups).
 
 ```bash
 cp backend/.env.example backend/.env
@@ -107,7 +107,15 @@ The test suite covers authentication, lockout, idle expiry, logout, password res
 
 ## Production
 
-Configure `backend/.env` with a dedicated least-privilege PostgreSQL role, the real HTTPS `APP_ORIGIN`, a strong `SEED_ADMIN_PASSWORD`, and TLS settings required by the database provider.
+### Required before go-live
+
+1. `NODE_ENV=production`. This turns on Secure cookies, HSTS, the content security policy and the production checks below.
+2. `APP_ORIGIN` (and `PARTNER_APP_ORIGIN` if the partner portal has its own address) set to the real HTTPS addresses. Only these origins pass CORS and CSRF checks.
+3. A dedicated least-privilege PostgreSQL role in `DATABASE_URL`, `DATABASE_SSL=true` when the database is remote, and the database closed to the public network.
+4. An HTTPS reverse proxy in front of `npm start`, with `TRUST_PROXY` set to match it so rate limits and audit entries see real client addresses.
+5. SMTP configured (below), so password reset and account set-up links are e-mailed.
+6. Scheduled, encrypted, off-site backups (`npm run db:backup --workspace backend`) and a periodic restore drill (`db:verify-backup`).
+7. The administrator password changed from any default (below).
 
 ```bash
 npm ci
@@ -115,4 +123,38 @@ npm run check
 npm start
 ```
 
-`npm run build` produces `frontend/dist` and `backend/dist`. The production backend serves the compiled frontend and API from one origin, avoiding cross-origin cookie problems. Run it behind an HTTPS reverse proxy, restrict PostgreSQL network access, and schedule encrypted PostgreSQL backups with periodic restore tests.
+`npm run build` produces `frontend/dist` and `backend/dist`. The production backend serves the compiled frontend and API from one origin, avoiding cross-origin cookie problems.
+
+### Default administrator credentials
+
+Outside production, an empty database gets `admin@gomatavision.com` with the development password `Gomata@123` so the app can be tried locally. In production:
+
+- The first launch refuses to start unless `SEED_ADMIN_PASSWORD` is set to a strong password (10+ characters, letters and numbers) that is not one of the published defaults.
+- Sign-in with a published default password (`Gomata@123`, `change-this-before-production`) is refused for every staff and partner account, even one that still has it, and the attempt is audited. Such an account must use "Forgot password?" (needs SMTP), or have its password changed under Settings > Account before the switch to production.
+- The published defaults can never be chosen as a new password.
+
+### SMTP (password reset and set-up e-mails)
+
+Set two variables in `backend/.env` and restart:
+
+```env
+SMTP_URL=smtps://USERNAME:PASSWORD@smtp.example.com:465
+MAIL_FROM="Gomata Vision CRM <no-reply@yourdomain.com>"
+```
+
+- Use `smtps://` with port 465, or `smtp://` with port 587 (STARTTLS). URL-encode special characters in the username and password.
+- Use a sending service account (for example Google Workspace app password, Amazon SES, SendGrid or Zoho) and authorise the sending domain with SPF and DKIM so mail is not marked as spam.
+- Without `SMTP_URL`, development servers print the e-mail in the server log. In production, staff "Forgot password?" requests show the same neutral message but no e-mail is sent; administrators can still create one-time set-up and reset links under Settings > Staff & access and hand them over.
+- Check: sign out, use "Forgot password?" for a test account, and confirm the e-mail arrives and the link works once.
+
+### Supported Node.js version
+
+Use Node.js 24 LTS in production. The full check (lint, typecheck, tests, build) is verified on Node 24.11.1. `package.json` accepts 20.18 to 24; Node 20 reached end of life in April 2026, so do not deploy on it.
+
+### Planned dependency upgrade: zod 4
+
+`npm audit` reports one remaining advisory: zod 3 can use excessive memory when validating very large arrays. Exposure is low because request bodies are size-limited before validation. The fix is zod 4, a breaking upgrade that touches every validation schema (error formatting and some methods changed), so it is scheduled as its own change:
+
+1. `npm install --save-exact zod@4 --workspace backend`
+2. Update schemas flagged by `npm run typecheck`, and the error formatting in `backend/src/http.ts`.
+3. Run `npm run check` and the manual test checklist.

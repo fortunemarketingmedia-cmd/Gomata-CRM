@@ -18,6 +18,7 @@ import { findRule, policyRules } from './security/policy.js';
 import { can, ROLES } from './security/permissions.js';
 import { maskAadhaar, maskPan, presentPartner } from './security/masking.js';
 import { parseUpload } from './services/documents.js';
+import { passwordSchema } from './security/passwords.js';
 import { setMailTransport, type Mail } from './services/mailer.js';
 import { createDueNotifications, runReminderSweep } from './jobs/reminders.js';
 import { runMigrations } from './migrations/index.js';
@@ -194,6 +195,11 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   assert.equal((await manager.get('/api/staff')).status, 200);
   assert.equal((await manager.post('/api/staff').send({ name: 'New Admin', email: 'na@example.com', role: 'ADMIN' })).status, 403);
   assert.equal((await manager.post(`/api/staff/${salesA}/deactivate`)).status, 403);
+  for (const [method, path] of [['patch', `/api/staff/${salesA}`], ['post', `/api/staff/${salesA}/activate`], ['post', `/api/staff/${salesA}/reset-password`], ['post', `/api/staff/${salesA}/revoke-sessions`]] as const) {
+    assert.equal((await manager[method](path).send({ role: 'ADMIN' })).status, 403, `manager must not ${method.toUpperCase()} ${path}`);
+  }
+  const managerStaffView = JSON.stringify((await manager.get(`/api/staff/${salesA}`)).body);
+  assert.doesNotMatch(managerStaffView, /password_hash|token_hash|\$2[aby]\$/, 'staff records never carry password or token hashes');
   assert.equal((await manager.get('/api/audit-logs')).status, 403);
   assert.equal((await manager.put('/api/integrations/META').send({ enabled: true, displayName: 'Meta Lead Ads' })).status, 403);
   assert.equal((await manager.get(`/api/inventory/bookings/${bookingId}`)).status, 200);
@@ -311,6 +317,39 @@ test('sign-in lockout, logout, cookie flags, change password and session expiry'
   assert.equal((await fresh.post('/api/auth/logout')).status, 204);
   assert.equal((await fresh.get('/api/auth/me')).status, 401);
   assert.equal(Number((await db.query<{ count: number }>('SELECT COUNT(*)::int count FROM sessions')).rows[0].count), 0);
+});
+
+test('default administrator credentials cannot be used in production', async () => {
+  await freshDatabase();
+  for (const known of ['Gomata@123', 'change-this-before-production', 'GOMATA@123']) {
+    assert.equal(passwordSchema.safeParse(known).success, false, `${known} must be refused as a new password`);
+  }
+  // Development: the seeded default administrator works so the app can be tried out locally.
+  assert.equal((await request(app).post('/api/auth/login').send({ email: 'admin@gomatavision.com', password: 'Gomata@123' })).status, 200);
+
+  const saved = { env: process.env.NODE_ENV, seed: process.env.SEED_ADMIN_PASSWORD };
+  try {
+    process.env.NODE_ENV = 'production';
+    const login = await request(app).post('/api/auth/login').send({ email: 'admin@gomatavision.com', password: 'Gomata@123' });
+    assert.equal(login.status, 403, 'a default password never opens a production session');
+    assert.equal(login.headers['set-cookie'], undefined);
+    assert.match(login.body.error, /default password/);
+    assert.equal((await db.query("SELECT 1 FROM audit_logs WHERE action='LOGIN_BLOCKED_DEFAULT_PASSWORD'")).rowCount, 1);
+
+    // First production launch refuses a missing, weak or published seed password.
+    await pool.query('DROP SCHEMA public CASCADE');
+    await pool.query('CREATE SCHEMA public');
+    for (const seed of [undefined, 'Gomata@123', 'change-this-before-production', 'short1']) {
+      if (seed === undefined) delete process.env.SEED_ADMIN_PASSWORD; else process.env.SEED_ADMIN_PASSWORD = seed;
+      await assert.rejects(migrate(pool), /SEED_ADMIN_PASSWORD/, `seed ${seed ?? '(unset)'} must be refused`);
+    }
+    process.env.SEED_ADMIN_PASSWORD = 'Unique-admin-pass-2026';
+    await migrate(pool);
+    assert.equal((await request(createApp(pool)).post('/api/auth/login').send({ email: 'admin@gomatavision.com', password: 'Unique-admin-pass-2026' })).status, 200);
+  } finally {
+    process.env.NODE_ENV = saved.env;
+    if (saved.seed === undefined) delete process.env.SEED_ADMIN_PASSWORD; else process.env.SEED_ADMIN_PASSWORD = saved.seed;
+  }
 });
 
 test('password reset by e-mail: generic response, expiry and single use, for staff and partners', async () => {

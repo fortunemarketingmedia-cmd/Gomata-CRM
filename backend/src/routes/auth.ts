@@ -8,7 +8,7 @@ import {
   PARTNER_COOKIE, STAFF_COOKIE, clearCookieOptions, createPartnerSession, createSession, deletePartnerSession, deleteSession,
   revokePartnerSessions, revokeUserSessions, sessionCookieOptions, sha256
 } from '../auth.js';
-import { hashPassword, passwordSchema, randomToken, verifyPassword } from '../security/passwords.js';
+import { hashPassword, isKnownDefaultPassword, passwordSchema, randomToken, verifyPassword } from '../security/passwords.js';
 import { ROLE_LABELS, isRole, permissionsFor } from '../security/permissions.js';
 import { recordAudit } from '../services/audit.js';
 import { mailConfigured, sendMail } from '../services/mailer.js';
@@ -86,6 +86,11 @@ function registerAccountRoutes(app: Express, db: Db, limiters: Limiters, kind: A
       }
       await recordAudit(db, locked ? 'LOGIN_BLOCKED_LOCKED' : 'LOGIN_FAILED', meta.entity, account?.id ?? null, { email: parsed.data.email.toLowerCase(), kind }, { userId: null, partnerId: null, actorType: 'PUBLIC' });
       return res.status(401).json({ error: locked ? LOCKED_LOGIN_ERROR : GENERIC_LOGIN_ERROR });
+    }
+    if (config.isProduction && isKnownDefaultPassword(parsed.data.password)) {
+      // A default password must never open a production session, even on an account that still has one.
+      await recordAudit(db, 'LOGIN_BLOCKED_DEFAULT_PASSWORD', meta.entity, account.id, { kind }, { userId: null, partnerId: null, actorType: 'PUBLIC' });
+      return res.status(403).json({ error: 'This account still uses a default password. Use "Forgot password?" to set your own.' });
     }
     await db.query(`UPDATE ${meta.table} SET failed_login_count=0,locked_until=NULL,last_login_at=CURRENT_TIMESTAMP WHERE id=$1`, [account.id]);
     const session = kind === 'staff' ? await createSession(db, account.id) : await createPartnerSession(db, account.id);

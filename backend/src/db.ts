@@ -1,3 +1,4 @@
+import { passwordSchema } from './security/passwords.js';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
 import type { Pool as PgPool, PoolClient, QueryResult, QueryResultRow } from 'pg';
@@ -46,8 +47,11 @@ export async function migrate(db: Db, log: (message: string) => void = () => {})
 async function ensureInitialAdministrator(db: Db, log: (message: string) => void) {
   const count = Number((await db.query<{ count: string }>('SELECT COUNT(*) AS count FROM users')).rows[0].count);
   if (count) return;
-  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ADMIN_PASSWORD) {
-    throw new Error('SEED_ADMIN_PASSWORD is required for the first production launch.');
+  if (process.env.NODE_ENV === 'production') {
+    const seed = passwordSchema.safeParse(process.env.SEED_ADMIN_PASSWORD ?? '');
+    if (!process.env.SEED_ADMIN_PASSWORD || !seed.success) {
+      throw new Error('SEED_ADMIN_PASSWORD must be set to a strong, non-default password for the first production launch.');
+    }
   }
   const email = (process.env.SEED_ADMIN_EMAIL || 'admin@gomatavision.com').toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD || 'Gomata@123';
