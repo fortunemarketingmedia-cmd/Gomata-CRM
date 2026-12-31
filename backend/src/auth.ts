@@ -4,7 +4,7 @@ import type { Db } from './db.js';
 import { config } from './config.js';
 import { currentContext } from './context.js';
 
-export type UserRole = 'ADMIN' | 'MANAGER' | 'GRE_EXECUTIVE' | 'SALES_EXECUTIVE';
+export type UserRole = import('./security/permissions.js').Role;
 export type AuthUser = { id: number; name: string; email: string; phone: string; role: UserRole };
 export type PartnerAuth = { id: number; name: string; company: string; email: string; verification_status: string };
 // eslint-disable-next-line @typescript-eslint/no-namespace -- Express request augmentation must use its namespace

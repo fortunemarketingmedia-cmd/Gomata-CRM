@@ -120,6 +120,6 @@ export async function notifyOnce(client: Db, userId: number, type: string, title
 
 /** Notifies every active administrator and manager (deduplicated per link). */
 export async function notifyManagers(client: Db, type: string, title: string, message: string, actionUrl: string | null) {
-  const managers = (await client.query<{ id: number }>("SELECT id FROM users WHERE active=TRUE AND role IN ('ADMIN','MANAGER')")).rows;
+  const managers = (await client.query<{ id: number }>("SELECT id FROM users WHERE active=TRUE AND role IN ('SUPER_ADMIN','ADMIN')")).rows;
   for (const manager of managers) await notifyOnce(client, Number(manager.id), type, title, message, actionUrl);
 }

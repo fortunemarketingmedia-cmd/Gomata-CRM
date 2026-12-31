@@ -82,7 +82,8 @@ export function LeadDetailPage() {
   const nav = useNavigate();
   const [query] = useSearchParams();
   const { user } = useAuth();
-  const canManage = user?.role === 'ADMIN' || user?.role === 'MANAGER';
+  const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
+  const logCall=async()=>{const outcome=window.prompt('Call outcome: INTERESTED, CALL_LATER, NO_RESPONSE, SITE_VISIT_REQUESTED, NOT_INTERESTED, WRONG_NUMBER or OTHER');if(!outcome)return;const remark=window.prompt('Call notes');if(!remark)return;try{await api(`/leads/${id}/calls`,{method:'POST',body:JSON.stringify({outcome:outcome.trim().toUpperCase(),remark})});window.location.reload()}catch(e:any){toast.show(e.message,'error')}};
   const deleteLead=async()=>{if(!data)return;const reason=window.prompt(`Archive ${data.lead.name}? The lead leaves active lists, its reminders and visits are cancelled and any unit hold is released. An administrator or manager can restore it from Archived leads.\n\nReason for archiving:`,'');if(reason===null)return;if(reason.trim().length<3){toast.show('Give a reason for archiving the lead','error');return}try{await api(`/leads/${data.lead.id}`,{method:'DELETE',body:JSON.stringify({reason:reason.trim()})});toast.show('Lead archived');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
 
   const load = () =>
@@ -224,7 +225,7 @@ export function LeadDetailPage() {
       <section className="card lead-journey-tracker">
         <div className="tracker-header">
           <div>
-            <span className="eyebrow">LEAD PROGRESSION</span>
+            <button className="secondary" onClick={()=>void logCall()}>Record call</button><span className="eyebrow">LEAD PROGRESSION</span>
             <h3>Lead Journey Lifecycle</h3>
           </div>
           {lead.workflow_status === 'LOST' && (
@@ -699,10 +700,7 @@ function sourceLabel(value: string) {
 function roleLabel(role: string) {
   return (
     ({
-      ADMIN: 'Administrator',
-      MANAGER: 'Manager',
-      GRE_EXECUTIVE: 'GRE Executive',
-      SALES_EXECUTIVE: 'Sales Executive'
+      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[role] || role
   );
 }

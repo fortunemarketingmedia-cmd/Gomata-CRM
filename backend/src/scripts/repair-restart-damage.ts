@@ -36,7 +36,7 @@ try {
   if (!apply) {
     console.log('\nDry run only. Re-run with --apply (after npm run db:backup) to restore these values.');
   } else if (stages.length || sources.length) {
-    const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' AND active ORDER BY id LIMIT 1")).rows[0];
+    const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='SUPER_ADMIN' AND active ORDER BY id LIMIT 1")).rows[0];
     if (!admin) throw new Error('An active administrator is required to attribute the repair.');
     await transaction(db, async client => {
       for (const row of stages) {

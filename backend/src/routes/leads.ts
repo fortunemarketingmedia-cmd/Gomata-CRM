@@ -2,7 +2,7 @@ import type { Express, Request } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.js';
 import type { AuthUser } from '../auth.js';
-import { seesAllLeads, accessibleLead } from '../security/scope.js';
+import { seesAllLeads, accessibleLead, leadProjectScope, projectAccessFor } from '../security/scope.js';
 import { parseUpload, sendDocument } from '../services/documents.js';
 import { recordAudit } from '../services/audit.js';
 import { transaction } from '../db.js';
@@ -23,17 +23,21 @@ const LEAD_DETAIL_FIELDS = {
 export function registerLeadRoutes(app: Express, db: Db) {
   // Someone outside a lead's ownership only learns that it exists and who handles it.
   const canSeeLead=(user:AuthUser,lead:any)=>seesAllLeads(user)||Number(lead.assigned_to)===Number(user.id);
-  const restrictedLead=async(lead:any)=>({name:lead.name,lead_type:lead.lead_type,assigned_name:(await db.query<any>('SELECT name FROM users WHERE id=$1',[lead.assigned_to])).rows[0]?.name||null});
+
   /** Loads an open lead the caller may work on (row-locked inside a transaction), or 404. */
-  const ownLead=async(client:Db,user:AuthUser,id:unknown,lock=false)=>{const all=seesAllLeads(user);const lead=(await client.query<any>(`SELECT * FROM leads WHERE id=$1 AND archived_at IS NULL${all?'':' AND assigned_to=$2'}${lock?' FOR UPDATE':''}`,all?[id]:[id,user.id])).rows[0];if(!lead)throw new HttpError(404,'Lead not found');return lead;};
+  const ownLead=async(client:Db,user:AuthUser,id:unknown,lock=false)=>{const all=seesAllLeads(user);const lead=(await client.query<any>(`SELECT l.* FROM leads l WHERE id=$1 AND archived_at IS NULL${all?'':' AND assigned_to=$2'}${leadProjectScope(user)}${lock?' FOR UPDATE':''}`,all?[id]:[id,user.id])).rows[0];if(!lead)throw new HttpError(404,'Lead not found');return lead;};
   const duplicateResponse=async(user:AuthUser,existing:any)=>{
     if(existing.archived_at)return {status:409,body:{error:can(user.role,'leads.delete')?'An archived lead already uses this contact number. Restore it instead of creating a new lead.':'This contact number belongs to an archived lead. Ask a manager to restore it.',archived:true,...(can(user.role,'leads.delete')?{lead:{id:existing.id,name:existing.name,serial_no:existing.serial_no,archived_at:existing.archived_at}}:{})}};
-    return {status:409,body:{error:'Existing Lead Found',...(canSeeLead(user,existing)?{lead:existing}:{restricted:true,lead:await restrictedLead(existing)})}};
+    return {status:409,body:{error:'Existing Lead Found',...(canSeeLead(user,existing)&&user.role!=='RECEPTIONIST'?{lead:existing}:{restricted:true})}};
   };
   /** Checks that `userId` is an active user who may work the lead's project. */
+  const assertProject=async(client:Db,user:AuthUser,name?:string|null)=>{
+    if(!name)return;const allowed=await projectAccessFor(client,user);
+    if(allowed){const id=await projectIdByName(client,name);if(!id||!allowed.includes(id))throw new HttpError(403,'Project is outside your assigned access');}
+  };
   const assertAssignable=async(client:Db,userId:number,projectName?:string|null)=>{
-    const user=(await client.query<any>('SELECT id,name,active FROM users WHERE id=$1',[userId])).rows[0];
-    if(!user?.active)throw new HttpError(400,'Select a valid assigned executive');
+    const user=(await client.query<any>('SELECT id,name,active,role FROM users WHERE id=$1',[userId])).rows[0];
+    if(!user?.active||!['SALESPERSON','ADMIN','SUPER_ADMIN'].includes(user.role))throw new HttpError(400,'Select a valid assigned executive');
     const projectId=await projectIdByName(client,projectName);
     if(projectId){const rows=(await client.query<any>('SELECT project_id FROM user_project_access WHERE user_id=$1',[userId])).rows;if(rows.length&&!rows.some(row=>Number(row.project_id)===projectId))throw new HttpError(400,`${user.name} does not have access to project ${projectName}`);}
     return user;
@@ -53,30 +57,30 @@ export function registerLeadRoutes(app: Express, db: Db) {
     return true;
   };
 
-  app.get('/api/users/assignees',asyncRoute(async(_req,res)=>{const users=(await db.query('SELECT id,name,role,accepting_leads FROM users WHERE active=TRUE ORDER BY name')).rows;res.json({users:users.map((user:any)=>({...user,role_label:roleLabel(user.role)}))});}));
+  app.get('/api/users/assignees',asyncRoute(async(req,res)=>{const users=(await db.query("SELECT id,name,role,accepting_leads FROM users WHERE active=TRUE AND ($1::boolean OR id=$2) ORDER BY name",[can(req.user!.role,'calendar.assign_others'),req.user!.id])).rows;res.json({users:users.map((user:any)=>({...user,role_label:roleLabel(user.role)}))});}));
 
   app.get('/api/pipeline',asyncRoute(async(req,res)=>{const all=seesAllLeads(req.user!);const values:unknown[]=all?[]:[req.user!.id];const leads=(await db.query(`
     SELECT l.*,u.name assigned_name,fs.next_followup,la.content latest_remark
     FROM leads l JOIN users u ON u.id=l.assigned_to
     LEFT JOIN (SELECT lead_id,MIN(scheduled_at) next_followup FROM followups WHERE status='PENDING' GROUP BY lead_id) fs ON fs.lead_id=l.id
     LEFT JOIN LATERAL (SELECT content FROM lead_activities a WHERE a.lead_id=l.id ORDER BY a.created_at DESC,a.id DESC LIMIT 1) la ON TRUE
-    WHERE l.archived_at IS NULL${all?'':' AND l.assigned_to=$1'}
+    WHERE l.archived_at IS NULL${all?'':' AND l.assigned_to=$1'}${leadProjectScope(req.user!)}
     ORDER BY l.pipeline_updated_at DESC,l.created_at DESC`,values)).rows;res.json({leads});
   }));
 
   app.post('/api/leads/:id/pipeline-transition',asyncRoute(async(req,res)=>{const parsed=pipelineTransition.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const input=parsed.data;
-    const lead=await transaction(db,async client=>{const current=await ownLead(client,req.user!,req.params.id,true);await applyStageChange(client,req.user!.id,Number(current.id),{to:input.toStage,remark:input.remark,scheduledAt:input.scheduledAt,projectName:input.projectName,contactOutcome:input.contactOutcome,leadType:input.leadType,lostReason:input.lostReason,lostReasonDetail:input.lostReasonDetail});return (await client.query('SELECT * FROM leads WHERE id=$1',[current.id])).rows[0];});
+    const lead=await transaction(db,async client=>{const current=await ownLead(client,req.user!,req.params.id,true);await assertProject(client,req.user!,input.projectName);await applyStageChange(client,req.user!.id,Number(current.id),{to:input.toStage,remark:input.remark,scheduledAt:input.scheduledAt,projectName:input.projectName,contactOutcome:input.contactOutcome,leadType:input.leadType,lostReason:input.lostReason,lostReasonDetail:input.lostReasonDetail});return (await client.query('SELECT * FROM leads WHERE id=$1',[current.id])).rows[0];});
     res.json({lead});
   }));
 
-  app.get('/api/leads/check-contact/:contact',asyncRoute(async(req,res)=>{const lead=(await db.query<any>('SELECT * FROM leads WHERE contact=$1',[cleanContact(req.params.contact)])).rows[0];if(!lead)return res.json({exists:false});if(lead.archived_at)return res.json({exists:true,archived:true,...(can(req.user!.role,'leads.delete')?{lead:{id:lead.id,name:lead.name,serial_no:lead.serial_no,archived_at:lead.archived_at}}:{})});if(!canSeeLead(req.user!,lead))return res.json({exists:true,restricted:true,lead:await restrictedLead(lead)});const history=(await db.query(`SELECT a.*,u.name user_name,u.role user_role FROM lead_activities a JOIN users u ON u.id=a.user_id WHERE lead_id=$1 ORDER BY a.created_at DESC LIMIT 10`,[lead.id])).rows;res.json({exists:true,lead,history});}));
+  app.get('/api/leads/check-contact/:contact',asyncRoute(async(req,res)=>{const lead=(await db.query<any>('SELECT * FROM leads WHERE contact=$1',[cleanContact(req.params.contact)])).rows[0];if(!lead)return res.json({exists:false});if(lead.archived_at)return res.json({exists:true,archived:true,...(can(req.user!.role,'leads.delete')?{lead:{id:lead.id,name:lead.name,serial_no:lead.serial_no,archived_at:lead.archived_at}}:{})});if(!canSeeLead(req.user!,lead)||req.user!.role==='RECEPTIONIST')return res.json({exists:true,restricted:true});const history=(await db.query(`SELECT a.*,u.name user_name,u.role user_role FROM lead_activities a JOIN users u ON u.id=a.user_id WHERE lead_id=$1 ORDER BY a.created_at DESC LIMIT 10`,[lead.id])).rows;res.json({exists:true,lead,history});}));
 
   /**
    * Shared filter for the lead list and the CSV export. Executives only ever
    * see their own leads; archived leads are listed only for `leads.delete`.
    */
   const leadFilter=(req:Request)=>{const archived=req.query.archived==='1'&&can(req.user!.role,'leads.delete');const where=[archived?'l.archived_at IS NOT NULL':'l.archived_at IS NULL'];const values:unknown[]=[new Date()];const add=(sql:string,value:unknown)=>{values.push(value);where.push(sql.replace('?',`$${values.length}`));};
-    if(!seesAllLeads(req.user!))add('l.assigned_to=?',req.user!.id);
+    if(!seesAllLeads(req.user!)){add('l.assigned_to=?',req.user!.id);const scope=leadProjectScope(req.user!);if(scope)where.push(scope.slice(5));}
     const search=String(req.query.search||'').trim().slice(0,100);if(search){values.push(`%${search}%`);const textAt=`$${values.length}`;const phone=cleanContact(search);if(phone){values.push(`%${phone}%`);where.push(`(l.name ILIKE ${textAt} OR l.contact LIKE $${values.length} OR l.alternate_phone LIKE $${values.length} OR l.email ILIKE ${textAt} OR l.address ILIKE ${textAt} OR l.reference_name ILIKE ${textAt})`);}else{where.push(`(l.name ILIKE ${textAt} OR l.email ILIKE ${textAt} OR l.address ILIKE ${textAt} OR l.reference_name ILIKE ${textAt} OR l.project_name ILIKE ${textAt})`);}}
     const type=String(req.query.type||'');if(['HOT','WARM','COLD'].includes(type))add('l.lead_type=?',type);
     const status=String(req.query.status||'');if(['ACTIVE','CONVERTED','INACTIVE'].includes(status))add('l.status=?',status);
@@ -121,10 +125,10 @@ export function registerLeadRoutes(app: Express, db: Db) {
   app.post('/api/leads',asyncRoute(async(req,res)=>{const parsed=leadInput.extend({assignedTo:z.coerce.number().int().positive().optional(),autoAssign:z.boolean().optional(),projectName:z.string().trim().max(150).optional()}).safeParse({...req.body,contact:cleanContact(String(req.body?.contact||''))});if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d=parsed.data;
     if(d.budgetMin!==undefined&&d.budgetMax!==undefined&&d.budgetMax<d.budgetMin)return res.status(400).json({error:'Maximum budget cannot be lower than minimum budget'});
     const existing=(await db.query<any>('SELECT * FROM leads WHERE contact=$1',[d.contact])).rows[0];if(existing){const dup=await duplicateResponse(req.user!,existing);return res.status(dup.status).json(dup.body);}
-    if(d.autoAssign){if(!can(req.user!.role,'leads.assign'))return res.status(403).json({error:'You cannot assign leads to other executives'});}
+    if(d.autoAssign&&req.user!.role!=='RECEPTIONIST'){if(!can(req.user!.role,'leads.assign'))return res.status(403).json({error:'You cannot assign leads to other executives'});}
     const lead=await transaction(db,async client=>{
       // Phase 1 rule kept: a manually captured lead belongs to whoever captured it unless auto-assignment is requested.
-      const assignedTo=d.autoAssign?await selectLeadAssignee(client,await projectIdByName(client,d.projectName),d.leadSource):req.user!.id;
+      await assertProject(client,req.user!,d.projectName);const assignedTo=(d.autoAssign||req.user!.role==='RECEPTIONIST')?await selectLeadAssignee(client,await projectIdByName(client,d.projectName),d.leadSource):req.user!.id;
       if(assignedTo!==req.user!.id)await assertAssignable(client,assignedTo,d.projectName);
       if(d.campaignId&&!(await client.query('SELECT 1 FROM campaigns WHERE id=$1',[d.campaignId])).rows[0])throw new HttpError(400,'Select a valid campaign');
       if(d.channelPartnerId&&!(await client.query("SELECT 1 FROM channel_partners WHERE id=$1 AND status='ACTIVE'",[d.channelPartnerId])).rows[0])throw new HttpError(400,'Select an active channel partner');
@@ -150,11 +154,11 @@ export function registerLeadRoutes(app: Express, db: Db) {
     if(new Set(contacts).size!==contacts.length)return res.status(400).json({error:'Each lead must have a different contact number'});
     const existing=(await db.query<any>('SELECT contact,archived_at FROM leads WHERE contact=ANY($1::varchar[]) LIMIT 1',[contacts])).rows[0];
     if(existing)return res.status(409).json({error:existing.archived_at?`Contact ${existing.contact} belongs to an archived lead`:`Contact ${existing.contact} is already registered`});
-    const assignedTo=req.user!.id;
     const leads=await transaction(db,async client=>{
       const created:any[]=[];
       for(const d of parsed.data.leads){
-        const item=(await client.query<any>('INSERT INTO leads(enquiry_date,enquiry_time,name,address,contact,reference_name,lead_type,lead_source,workflow_status,created_by,assigned_to,email,city,priority,lead_score) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14) RETURNING *',[d.enquiryDate,d.enquiryTime,d.name,d.address,d.contact,d.referenceName,d.leadType,d.leadSource,d.workflowStatus,req.user!.id,d.email||null,d.city,d.priority,d.leadScore])).rows[0];
+        const assignedTo=req.user!.role==='RECEPTIONIST'?await selectLeadAssignee(client,null,d.leadSource):req.user!.id;
+        const item=(await client.query<any>('INSERT INTO leads(enquiry_date,enquiry_time,name,address,contact,reference_name,lead_type,lead_source,workflow_status,created_by,assigned_to,email,city,priority,lead_score) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$15,$11,$12,$13,$14) RETURNING *',[d.enquiryDate,d.enquiryTime,d.name,d.address,d.contact,d.referenceName,d.leadType,d.leadSource,d.workflowStatus,req.user!.id,d.email||null,d.city,d.priority,d.leadScore,assignedTo])).rows[0];
         await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'CREATED',$3,$4)",[item.id,req.user!.id,`Lead captured as ${d.leadType} (Referred by: ${d.referenceName})`,{source:d.leadSource,workflowStatus:d.workflowStatus,assignedTo,referenceName:d.referenceName,batchSize:parsed.data.leads.length}]);
         await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'REMARK',$3)",[item.id,req.user!.id,d.remark]);
         await audit(client,req.user!.id,'LEAD_CREATED','LEAD',item.id,{source:d.leadSource,workflowStatus:d.workflowStatus,assignedTo,referenceName:d.referenceName,batchSize:parsed.data.leads.length});
@@ -195,11 +199,11 @@ export function registerLeadRoutes(app: Express, db: Db) {
 
   app.get('/api/leads/:id',asyncRoute(async(req,res)=>{
     const all=seesAllLeads(req.user!);
-    const lead=(await db.query<any>(`SELECT l.*,u.name assigned_name,c.name created_by_name,cp.name channel_partner_name,cm.name campaign_name FROM leads l JOIN users u ON u.id=l.assigned_to LEFT JOIN users c ON c.id=l.created_by LEFT JOIN channel_partners cp ON cp.id=l.channel_partner_id LEFT JOIN campaigns cm ON cm.id=l.campaign_id WHERE l.id=$1 AND l.archived_at IS NULL${all?'':' AND l.assigned_to=$2'}`,all?[req.params.id]:[req.params.id,req.user!.id])).rows[0];
+    const lead=(await db.query<any>(`SELECT l.*,u.name assigned_name,c.name created_by_name,cp.name channel_partner_name,cm.name campaign_name FROM leads l JOIN users u ON u.id=l.assigned_to LEFT JOIN users c ON c.id=l.created_by LEFT JOIN channel_partners cp ON cp.id=l.channel_partner_id LEFT JOIN campaigns cm ON cm.id=l.campaign_id WHERE l.id=$1 AND l.archived_at IS NULL${all?'':' AND l.assigned_to=$2'}${leadProjectScope(req.user!)}`,all?[req.params.id]:[req.params.id,req.user!.id])).rows[0];
     if(!lead)return res.status(404).json({error:'Lead not found'});
     const activities=(await db.query('SELECT a.*,u.name user_name,u.role user_role FROM lead_activities a JOIN users u ON u.id=a.user_id WHERE lead_id=$1 ORDER BY a.created_at DESC,a.id DESC',[req.params.id])).rows;
     const followups=(await db.query('SELECT f.*,u.name assigned_name FROM followups f JOIN users u ON u.id=f.assigned_to WHERE lead_id=$1 ORDER BY scheduled_at DESC',[req.params.id])).rows;
-    const bookings=(await db.query(`SELECT b.id,b.plot_id,b.status,b.quoted_price,b.token_amount,b.booking_date,b.ownership_percent,b.cancellation_reason,pl.plot_number,p.name project_name,COALESCE((SELECT SUM(pay.amount) FROM booking_payments pay WHERE pay.booking_id=b.id AND pay.status='RECORDED'),0)::numeric-COALESCE((SELECT SUM(r.amount) FROM booking_refunds r WHERE r.booking_id=b.id),0)::numeric paid_amount FROM plot_bookings b JOIN plots pl ON pl.id=b.plot_id JOIN realestate_projects p ON p.id=pl.project_id WHERE b.lead_id=$1 ORDER BY b.created_at DESC`,[req.params.id])).rows;
+    const bookings=can(req.user!.role,'bookings.view')?(await db.query(`SELECT b.id,b.plot_id,b.status,b.quoted_price,b.token_amount,b.booking_date,b.ownership_percent,b.cancellation_reason,pl.plot_number,p.name project_name,COALESCE((SELECT SUM(pay.amount) FROM booking_payments pay WHERE pay.booking_id=b.id AND pay.status='RECORDED'),0)::numeric-COALESCE((SELECT SUM(r.amount) FROM booking_refunds r WHERE r.booking_id=b.id),0)::numeric paid_amount FROM plot_bookings b JOIN plots pl ON pl.id=b.plot_id JOIN realestate_projects p ON p.id=pl.project_id WHERE b.lead_id=$1 ORDER BY b.created_at DESC`,[req.params.id])).rows:[];
     const enquiries=(await db.query('SELECT e.*,c.name campaign_display_name FROM lead_enquiries e LEFT JOIN campaigns c ON c.id=e.campaign_id WHERE e.lead_id=$1 ORDER BY e.received_at DESC',[req.params.id])).rows;
     const messages=(await db.query('SELECT * FROM whatsapp_messages WHERE lead_id=$1 ORDER BY sent_at DESC',[req.params.id])).rows;
     const siteVisits=(await db.query('SELECT sv.*,p.name project_name,pl.plot_number FROM site_visits sv LEFT JOIN realestate_projects p ON p.id=sv.project_id LEFT JOIN plots pl ON pl.id=sv.plot_id WHERE sv.lead_id=$1 ORDER BY sv.scheduled_at DESC',[req.params.id])).rows;
@@ -210,7 +214,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
 
   app.post('/api/leads/:id/documents',asyncRoute(async(req,res)=>{const lead=await ownLead(db,req.user!,req.params.id);const upload=parseUpload(req.body);const item=await transaction(db,async client=>{const document=(await client.query<any>('INSERT INTO lead_documents(lead_id,document_type,file_name,mime_type,file_size,file_data,uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,lead_id,document_type,file_name,mime_type,file_size,created_at',[lead.id,upload.documentType,upload.fileName,upload.mimeType,upload.buffer.length,upload.buffer,req.user!.id])).rows[0];await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'DOCUMENT_UPLOADED',$3,$4)",[lead.id,req.user!.id,`Customer document uploaded: ${upload.fileName}`,{documentId:document.id,documentType:upload.documentType}]);await audit(client,req.user!.id,'LEAD_DOCUMENT_UPLOADED','LEAD',Number(lead.id),{documentId:document.id,documentType:upload.documentType});return document;});res.status(201).json({document:item});}));
 
-  app.get('/api/leads/documents/:id/download',asyncRoute(async(req,res)=>{const all=seesAllLeads(req.user!);const item=(await db.query<any>(`SELECT d.*,l.assigned_to FROM lead_documents d JOIN leads l ON l.id=d.lead_id WHERE d.id=$1 AND l.archived_at IS NULL${all?'':' AND l.assigned_to=$2'}`,all?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!item)return res.status(404).json({error:'Document not found'});await recordAudit(db,'LEAD_DOCUMENT_DOWNLOADED','LEAD',Number(item.lead_id),{documentId:item.id,documentType:item.document_type,inline:req.query.inline==='1'});sendDocument(req,res,item);}));
+  app.get('/api/leads/documents/:id/download',asyncRoute(async(req,res)=>{const all=seesAllLeads(req.user!);const item=(await db.query<any>(`SELECT d.*,l.assigned_to FROM lead_documents d JOIN leads l ON l.id=d.lead_id WHERE d.id=$1 AND l.archived_at IS NULL${all?'':' AND l.assigned_to=$2'}`,all?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!item)return res.status(404).json({error:'Document not found'});await accessibleLead(db,req.user!,item.lead_id);await recordAudit(db,'LEAD_DOCUMENT_DOWNLOADED','LEAD',Number(item.lead_id),{documentId:item.id,documentType:item.document_type,inline:req.query.inline==='1'});sendDocument(req,res,item);}));
 
   /**
    * Sends a WhatsApp message through the configured WhatsApp Business Cloud
@@ -262,7 +266,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
       const budgetMin=p.budgetMin!==undefined?p.budgetMin:current.budget_min,budgetMax=p.budgetMax!==undefined?p.budgetMax:current.budget_max;
       if(budgetMin!=null&&budgetMax!=null&&Number(budgetMax)<Number(budgetMin))throw new HttpError(400,'Maximum budget cannot be lower than minimum budget');
       if(p.campaignId&&!(await client.query('SELECT 1 FROM campaigns WHERE id=$1',[p.campaignId])).rows[0])throw new HttpError(400,'Select a valid campaign');
-      const next:Record<string,any>={name:p.name??current.name,contact:nextContact,address:p.address??current.address,reference_name:p.referenceName!==undefined?p.referenceName:current.reference_name,lead_type:p.leadType??current.lead_type,lead_source:p.leadSource??current.lead_source,project_name:p.projectName!==undefined?(p.projectName||null):current.project_name,enquiry_date:p.enquiryDate??current.enquiry_date,enquiry_time:p.enquiryTime??current.enquiry_time};
+      await assertProject(client,req.user!,p.projectName);const next:Record<string,any>={name:p.name??current.name,contact:nextContact,address:p.address??current.address,reference_name:p.referenceName!==undefined?p.referenceName:current.reference_name,lead_type:p.leadType??current.lead_type,lead_source:p.leadSource??current.lead_source,project_name:p.projectName!==undefined?(p.projectName||null):current.project_name,enquiry_date:p.enquiryDate??current.enquiry_date,enquiry_time:p.enquiryTime??current.enquiry_time};
       for(const [key,column] of Object.entries(LEAD_DETAIL_FIELDS)){if(key==='channelPartnerId')continue;const value=(p as any)[key];next[column]=value!==undefined?(value===''?null:(key==='alternatePhone'||key==='whatsappNumber')&&value?cleanContact(value):value):current[column];}
       const labels:Record<string,string>={name:'Name',contact:'Contact',address:'Address',reference_name:'Reference',lead_type:'Classification',lead_source:'Source',project_name:'Project',enquiry_date:'Enquiry date',enquiry_time:'Enquiry time',alternate_phone:'Alternate phone',email:'Email',city:'City',property_type:'Property type',budget_min:'Budget min',budget_max:'Budget max',preferred_location:'Preferred location',purchase_purpose:'Purpose',purchase_timeline:'Timeline',priority:'Priority',lead_score:'Score',expected_deal_value:'Expected deal value',campaign_id:'Campaign',whatsapp_number:'WhatsApp number'};
       const same=(a:any,b:any)=>String(a instanceof Date?a.toISOString().slice(0,10):a??'')===String(b instanceof Date?b.toISOString().slice(0,10):b??'');
@@ -293,6 +297,15 @@ export function registerLeadRoutes(app: Express, db: Db) {
       await audit(client,req.user!.id,'LEAD_DELETED','LEAD',Number(lead.id),{name:lead.name,reason:reason||null,cancelledReminders:reminders,cancelledVisits:visits,releasedHolds:holds.length});
     });res.status(204).end();}));
 
+  app.post('/api/leads/:id/calls',asyncRoute(async(req,res)=>{
+    const parsed=z.object({outcome:z.enum(['INTERESTED','CALL_LATER','NO_RESPONSE','SITE_VISIT_REQUESTED','NOT_INTERESTED','WRONG_NUMBER','OTHER']),remark:z.string().trim().min(1).max(1000)}).safeParse(req.body);
+    if(!parsed.success)throw new HttpError(400,'Choose a call outcome and enter a remark');
+    const lead=await ownLead(db,req.user!,req.params.id);
+    const item=await transaction(db,async c=>{
+      const row=(await c.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES($1,$2,'REMARK',$3,$4) RETURNING *",[lead.id,req.user!.id,'Call: '+parsed.data.outcome+' — '+parsed.data.remark,{kind:'CALL',outcome:parsed.data.outcome}])).rows[0];
+      await recordAudit(c,'CALL_RECORDED','LEAD',lead.id,{outcome:parsed.data.outcome});return row;
+    });res.status(201).json({activity:item});
+  }));
   app.post('/api/leads/:id/remarks',asyncRoute(async(req,res)=>{const parsed=z.object({remark:z.string().trim().min(1).max(1000)}).safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'Remark is required'});const lead=await ownLead(db,req.user!,req.params.id);const id=await transaction(db,async client=>{const row=(await client.query<any>("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'REMARK',$3) RETURNING id",[lead.id,req.user!.id,parsed.data.remark])).rows[0];await client.query('UPDATE leads SET last_contact_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1',[lead.id]);await audit(client,req.user!.id,'REMARK_ADDED','LEAD',Number(lead.id));return row.id;});res.status(201).json({id});}));
 
   /** Schedules the next follow-up for a lead; a contacted lead moves to Follow-up. */
@@ -323,7 +336,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
     res.status(201).json({followup:item});
   }));
 
-  app.get('/api/followups',asyncRoute(async(req,res)=>{await createDueNotifications(db,req.user!.id);const scope=String(req.query.scope||'today');const day=businessDay();const own=!seesAllLeads(req.user!);const params:unknown[]=own?[req.user!.id]:[];const position=()=>`$${params.length+1}`;let clause:string;if(scope==='upcoming'){const at=position();params.push(day.end);clause=`f.status='PENDING' AND f.scheduled_at>=${at}`;}else if(scope==='overdue'){const now=position();params.push(new Date());clause=`f.status='PENDING' AND f.scheduled_at<${now}`;}else if(scope==='completed'){clause="f.status='COMPLETED'";}else{const start=position();params.push(day.start);const end=position();params.push(day.end);clause=`f.status='PENDING' AND f.scheduled_at>=${start} AND f.scheduled_at<${end}`;}const ownerClause=own?'f.assigned_to=$1 AND ':'';const rows=(await db.query(`SELECT f.*,COALESCE(l.name,f.contact_name) name,COALESCE(l.contact,f.contact_phone) contact,COALESCE(l.lead_type,f.standalone_lead_type) lead_type,l.workflow_status,l.serial_no,u.name assigned_name,(l.id IS NULL) standalone FROM followups f LEFT JOIN leads l ON l.id=f.lead_id JOIN users u ON u.id=f.assigned_to WHERE ${ownerClause}${clause} AND (l.id IS NULL OR l.archived_at IS NULL) ORDER BY f.scheduled_at${scope==='completed'?' DESC LIMIT 500':''}`,params)).rows;res.json({followups:rows});}));
+  app.get('/api/followups',asyncRoute(async(req,res)=>{await createDueNotifications(db,req.user!.id);const scope=String(req.query.scope||'today');const day=businessDay();const own=!seesAllLeads(req.user!);const params:unknown[]=own?[req.user!.id]:[];const position=()=>`$${params.length+1}`;let clause:string;if(scope==='upcoming'){const at=position();params.push(day.end);clause=`f.status='PENDING' AND f.scheduled_at>=${at}`;}else if(scope==='overdue'){const now=position();params.push(new Date());clause=`f.status='PENDING' AND f.scheduled_at<${now}`;}else if(scope==='completed'){clause="f.status='COMPLETED'";}else{const start=position();params.push(day.start);const end=position();params.push(day.end);clause=`f.status='PENDING' AND f.scheduled_at>=${start} AND f.scheduled_at<${end}`;}const ownerClause=own?'f.assigned_to=$1 AND ':'';const rows=(await db.query(`SELECT f.*,COALESCE(l.name,f.contact_name) name,COALESCE(l.contact,f.contact_phone) contact,COALESCE(l.lead_type,f.standalone_lead_type) lead_type,l.workflow_status,l.serial_no,u.name assigned_name,(l.id IS NULL) standalone FROM followups f LEFT JOIN leads l ON l.id=f.lead_id JOIN users u ON u.id=f.assigned_to WHERE ${ownerClause}${clause} AND (l.id IS NULL OR l.archived_at IS NULL)${own?' AND (l.id IS NULL OR (l.assigned_to='+Number(req.user!.id)+leadProjectScope(req.user!)+'))':''} ORDER BY f.scheduled_at${scope==='completed'?' DESC LIMIT 500':''}`,params)).rows;res.json({followups:rows});}));
 
   /**
    * Completing a follow-up. `/complete` records the outcome only; `/action`
@@ -332,7 +345,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
    */
   app.post('/api/followups/:id/complete',asyncRoute(async(req,res)=>{if(req.body?.nextStage)return res.status(400).json({error:'Use the follow-up action endpoint when choosing a next pipeline stage'});const parsed=followupOutcome.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});await completeFollowup(db,req.user!,String(req.params.id),parsed.data);res.json({success:true});}));
   app.post('/api/followups/:id/reschedule',asyncRoute(async(req,res)=>{const parsed=followupInput.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});
-    await transaction(db,async client=>{const item=(await client.query<any>(`SELECT f.* FROM followups f LEFT JOIN leads l ON l.id=f.lead_id WHERE f.id=$1 AND f.status='PENDING' AND (l.id IS NULL OR l.archived_at IS NULL)${seesAllLeads(req.user!)?'':' AND f.assigned_to=$2'} FOR UPDATE OF f`,seesAllLeads(req.user!)?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!item)throw new HttpError(404,'Pending follow-up not found');
+    await transaction(db,async client=>{const item=(await client.query<any>(`SELECT f.* FROM followups f LEFT JOIN leads l ON l.id=f.lead_id WHERE f.id=$1 AND f.status='PENDING' AND (l.id IS NULL OR l.archived_at IS NULL)${seesAllLeads(req.user!)?'':' AND f.assigned_to=$2'} FOR UPDATE OF f`,seesAllLeads(req.user!)?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!item)throw new HttpError(404,'Pending follow-up not found');if(item.lead_id)await accessibleLead(client,req.user!,item.lead_id);
       await client.query('UPDATE followups SET scheduled_at=$1,remark=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$3',[parsed.data.scheduledAt,parsed.data.remark,item.id]);await client.query('DELETE FROM notifications WHERE followup_id=$1 AND is_read=FALSE',[item.id]);
       if(item.lead_id){await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'FOLLOWUP_RESCHEDULED',$3,$4)",[item.lead_id,req.user!.id,parsed.data.remark||'Follow-up rescheduled',{scheduledAt:parsed.data.scheduledAt,previousScheduledAt:item.scheduled_at,kind:item.kind}]);
         if(item.kind==='SITE_VISIT'){await client.query("UPDATE site_visits SET scheduled_at=$1,status='RESCHEDULED',updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM site_visits WHERE lead_id=$2 AND status IN ('SCHEDULED','CONFIRMED','RESCHEDULED') ORDER BY updated_at DESC,id DESC LIMIT 1)",[parsed.data.scheduledAt,item.lead_id]);await client.query('UPDATE leads SET site_visit_at=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2',[parsed.data.scheduledAt,item.lead_id]);}
@@ -349,7 +362,8 @@ export async function completeFollowup(db:Db,user:AuthUser,id:string,input:z.inf
   await transaction(db,async client=>{
     const all=seesAllLeads(user);
     const item=(await client.query<any>(`SELECT * FROM followups WHERE id=$1 AND status='PENDING'${all?'':' AND assigned_to=$2'} FOR UPDATE`,all?[id]:[id,user.id])).rows[0];
-    if(!item)throw new HttpError(404,'Pending follow-up not found');
+    if(!item)throw new HttpError(404,'Pending follow-up not found');if(item.lead_id)await accessibleLead(client,user,item.lead_id);
+    const allowed=await projectAccessFor(client,user);if(input.projectName&&allowed){const project=await projectIdByName(client,input.projectName);if(!project||!allowed.includes(project))throw new HttpError(403,'Project access denied');}
     const next=input.nextStage;
     if(input.scheduledAt&&new Date(input.scheduledAt).getTime()<Date.now()-60000)throw new HttpError(400,'Next action time must be in the future');
     await client.query("UPDATE followups SET status='COMPLETED',completed_at=CURRENT_TIMESTAMP,completion_remark=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2",[input.remark,item.id]);

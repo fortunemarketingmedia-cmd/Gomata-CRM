@@ -24,6 +24,8 @@ const testDatabaseUrl = (() => {
   return url.toString();
 })();
 
+const isolatedTestUrl=new URL(testDatabaseUrl);
+if(!['127.0.0.1','localhost','::1'].includes(isolatedTestUrl.hostname)||isolatedTestUrl.pathname!=='/gomata_crm_test')throw new Error('Refusing destructive test setup outside local gomata_crm_test');
 const pool = new pg.Pool({ connectionString: testDatabaseUrl });
 after(async () => pool.end());
 
@@ -32,6 +34,7 @@ async function setup() {
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
   await migrate(pool);
+  await pool.query("UPDATE licence_limits SET seat_limit=100");
 
   return {
     db: pool as Db,
@@ -50,7 +53,7 @@ async function login(
     });
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.user.role, 'ADMIN');
+  assert.equal(response.body.user.role, 'SUPER_ADMIN');
 
   return response.body.user as TestUser;
 }
@@ -345,7 +348,7 @@ test(
           'GRE User',
           'gre@gomatavision.com',
           bcrypt.hashSync('Gre@12345', 4),
-          'GRE_EXECUTIVE'
+          'SALESPERSON'
         ]
       )
     ).rows[0];
@@ -403,7 +406,7 @@ test(
     assert.equal(signedIn.status, 200);
     assert.equal(
       signedIn.body.user.role,
-      'GRE_EXECUTIVE'
+      'SALESPERSON'
     );
 
     const visible = await executiveAgent.get('/api/leads');
@@ -1036,7 +1039,7 @@ test('digital lead capture normalizes Indian phones and merges repeat enquiries'
 
 test('campaign, site visit and channel partner modules persist operational records',async()=>{const{agent}=await setup();await login(agent);const campaign=await agent.post('/api/campaigns').send({name:'Festival Investment Drive',platform:'META',budget:250000,status:'ACTIVE',description:'Digital campaign'});assert.equal(campaign.status,201);const lead=(await agent.post('/api/leads').send({...baseLead(),contact:'9999912345',leadSource:'META'})).body.lead;const visitAt=new Date(Date.now()+86400000).toISOString();const visit=await agent.post('/api/site-visits').send({leadId:lead.id,scheduledAt:visitAt,notes:'Visit project entrance'});assert.equal(visit.status,201);assert.equal((await agent.get('/api/site-visits')).body.visits.length,1);let detail=(await agent.get(`/api/leads/${lead.id}`)).body;assert.equal(detail.lead.workflow_status,'SITE_VISIT');assert.equal(detail.followups.filter((item:any)=>item.kind==='SITE_VISIT'&&item.status==='PENDING').length,1);const calendar=await agent.get(`/api/calendar?from=${encodeURIComponent(new Date().toISOString())}&to=${encodeURIComponent(new Date(Date.now()+172800000).toISOString())}`);assert.equal(calendar.body.events.filter((item:any)=>item.type==='SITE_VISIT').length,1);assert.equal((await agent.patch(`/api/site-visits/${visit.body.visit.id}`).send({status:'COMPLETED',feedback:'Customer liked the corner plots',customerInterest:'HIGH'})).status,200);detail=(await agent.get(`/api/leads/${lead.id}`)).body;assert.equal(detail.lead.workflow_status,'SITE_VISIT_COMPLETED');assert.equal(detail.followups.filter((item:any)=>item.kind==='SITE_VISIT'&&item.status==='PENDING').length,0);const partner=await agent.post('/api/channel-partners').send({name:'Sunrise Realty',company:'Sunrise Realty',phone:'+91 98888 77777',city:'Pune',commissionType:'PERCENT',commissionValue:2});assert.equal(partner.status,201);const partners=(await agent.get('/api/channel-partners')).body.partners;assert.equal(partners[0].phone,'9888877777');assert.equal(partners[0].name,'Sunrise Realty');const campaigns=(await agent.get('/api/campaigns')).body.campaigns;assert.equal(campaigns[0].name,'Festival Investment Drive');});
 
-test('proposal completion features work together without changing the existing booking flow',async()=>{const{db,agent}=await setup();await login(agent);const executive=(await db.query<any>("INSERT INTO users(name,email,password_hash,role) VALUES ('Sales One','sales@example.com',$1,'SALES_EXECUTIVE') RETURNING id",[bcrypt.hashSync('Sales@123',4)])).rows[0];const capturedResponse=await agent.post('/api/leads/capture').send({name:'Auto Assigned Buyer',phone:'9000011111',platform:'WEBSITE'});assert.equal(capturedResponse.status,202);const captured={body:{lead:(await db.query<any>("SELECT * FROM leads WHERE contact='9000011111'")).rows[0]}};assert.equal(Number(captured.body.lead.assigned_to),Number(executive.id));assert.ok(captured.body.lead.response_sla_due_at);
+test('proposal completion features work together without changing the existing booking flow',async()=>{const{db,agent}=await setup();await login(agent);const executive=(await db.query<any>("INSERT INTO users(name,email,password_hash,role) VALUES ('Sales One','sales@example.com',$1,'SALESPERSON') RETURNING id",[bcrypt.hashSync('Sales@123',4)])).rows[0];const capturedResponse=await agent.post('/api/leads/capture').send({name:'Auto Assigned Buyer',phone:'9000011111',platform:'WEBSITE'});assert.equal(capturedResponse.status,202);const captured={body:{lead:(await db.query<any>("SELECT * FROM leads WHERE contact='9000011111'")).rows[0]}};assert.equal(Number(captured.body.lead.assigned_to),Number(executive.id));assert.ok(captured.body.lead.response_sla_due_at);
   const contacted=await agent.post(`/api/leads/${captured.body.lead.id}/pipeline-transition`).send({toStage:'CONTACTED',remark:'Called within SLA',contactOutcome:'INTERESTED'});assert.equal(contacted.status,200);assert.ok(contacted.body.lead.first_contacted_at);
   await db.query("UPDATE leads SET workflow_status='WON',status='CONVERTED' WHERE id=$1",[captured.body.lead.id]);const project=(await agent.post('/api/inventory/projects').send({name:'Hierarchy Heights',location:'Pune',assignmentUserIds:[executive.id]})).body.project;const listedProject=(await agent.get('/api/inventory/projects')).body.projects[0];assert.deepEqual(listedProject.assigned_user_ids.map(Number),[Number(executive.id)]);const campaign=(await agent.post('/api/campaigns').send({name:'Hierarchy Campaign',platform:'META',projectId:project.id,budget:10000,status:'ACTIVE'})).body.campaign;assert.equal((await agent.post('/api/leads/capture').send({name:'Project Routed Buyer',phone:'9000011112',platform:'META',campaignId:campaign.id})).status,202);const routed={body:{lead:(await db.query<any>("SELECT * FROM leads WHERE contact='9000011112'")).rows[0]}};assert.equal(Number(routed.body.lead.assigned_to),Number(executive.id));const plot=(await agent.post('/api/inventory/plots').send({projectId:project.id,plotNumber:'1203',phase:'Phase 1',tower:'Tower A',wing:'East',floor:'12',area:950,basePrice:5000000,minimumToken:100000})).body.plot;assert.equal(plot.tower,'Tower A');assert.equal((await agent.post(`/api/inventory/plots/${plot.id}/hold`).send({hours:48,leadId:captured.body.lead.id,reason:'Token processing'})).status,201);assert.equal((await agent.get('/api/inventory/plots')).body.plots[0].status,'BLOCKED');assert.equal((await agent.delete(`/api/inventory/plots/${plot.id}/hold`)).status,204);
   const plan=(await agent.post('/api/inventory/payment-plans').send({projectId:project.id,name:'Construction Plan',milestones:[{label:'Booking',percentage:10,dueDays:0},{label:'Development',percentage:70,dueDays:90},{label:'Registry',percentage:20,dueDays:180}]})).body.plan;const booking=(await agent.post(`/api/inventory/plots/${plot.id}/bookings`).send({leadId:captured.body.lead.id,quotedPrice:5000000,tokenAmount:100000,bookingDate:new Date().toISOString().slice(0,10),paymentPlanId:plan.id}));assert.equal(booking.status,201);const detail=await agent.get(`/api/inventory/bookings/${booking.body.booking.id}`);assert.equal(detail.body.steps.length,3);assert.equal(Number(detail.body.steps[0].target_amount),500000);assert.equal((await agent.get(`/api/inventory/bookings/${booking.body.booking.id}/demand-notice`)).headers['content-type'],'application/pdf');assert.equal((await agent.get(`/api/inventory/payments/${detail.body.payments[0].id}/receipt`)).headers['content-type'],'application/pdf');

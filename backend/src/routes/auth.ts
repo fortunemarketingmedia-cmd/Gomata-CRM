@@ -150,7 +150,7 @@ function registerAccountRoutes(app: Express, db: Db, limiters: Limiters, kind: A
           }, 'PASSWORD_RESET');
         } else {
           // No e-mail delivery: tell administrators so they can issue a reset link from Staff management.
-          const admins = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' AND active=TRUE")).rows;
+          const admins = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='SUPER_ADMIN' AND active=TRUE")).rows;
           for (const admin of admins) {
             await notifyOnce(db, admin.id, 'SECURITY', 'Password reset requested', `${account.name} (${kind === 'staff' ? 'staff' : 'channel partner'}) asked to reset their password. Issue a reset link from Settings.`, `/settings#reset-${kind}-${account.id}`);
           }

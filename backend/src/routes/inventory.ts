@@ -23,7 +23,7 @@ export function registerInventoryRoutes(app: Express, db: Db) {
   const plotStatusInput=(status?:string)=>status==='BLOCKED'||status==='SOLD'?status:null;
 
   app.get('/api/inventory/plots',asyncRoute(async(req,res)=>{await expireHolds(db);const values:any[]=[];let filter=' WHERE TRUE';const projectId=Number(req.query.projectId||0);if(projectId){values.push(projectId);filter+=` AND pl.project_id=$${values.length}`;}const status=String(req.query.status||'');if(['AVAILABLE','PARTIAL','RESERVED','SOLD','BLOCKED'].includes(status)){values.push(status);filter+=` AND pl.status=$${values.length}`;}filter+=projectClause(await projectAccessFor(db,req.user!),'pl.project_id',values);
-    const plots=(await db.query(`SELECT pl.*,p.name project_name,COUNT(b.id) FILTER(WHERE b.status<>'CANCELLED')::int investor_count,COALESCE(SUM(b.ownership_percent) FILTER(WHERE b.status<>'CANCELLED'),0)::numeric allocated_percent,COALESCE(SUM(b.quoted_price) FILTER(WHERE b.status<>'CANCELLED'),0)::numeric allocated_value,h.held_until,h.lead_id held_for_lead_id,hl.name held_for_name FROM plots pl JOIN realestate_projects p ON p.id=pl.project_id LEFT JOIN plot_bookings b ON b.plot_id=pl.id LEFT JOIN plot_holds h ON h.plot_id=pl.id AND h.status='ACTIVE' AND h.held_until>CURRENT_TIMESTAMP LEFT JOIN leads hl ON hl.id=h.lead_id${filter} GROUP BY pl.id,p.name,h.held_until,h.lead_id,hl.name ORDER BY p.name,pl.phase,pl.tower,pl.floor,pl.plot_number`,values)).rows;res.json({plots});}));
+    const plots=(await db.query(`SELECT pl.*,p.name project_name,COUNT(b.id) FILTER(WHERE b.status<>'CANCELLED')::int investor_count,COALESCE(SUM(b.ownership_percent) FILTER(WHERE b.status<>'CANCELLED'),0)::numeric allocated_percent,COALESCE(SUM(b.quoted_price) FILTER(WHERE b.status<>'CANCELLED'),0)::numeric allocated_value,h.held_until,h.lead_id held_for_lead_id,hl.name held_for_name FROM plots pl JOIN realestate_projects p ON p.id=pl.project_id LEFT JOIN plot_bookings b ON b.plot_id=pl.id LEFT JOIN plot_holds h ON h.plot_id=pl.id AND h.status='ACTIVE' AND h.held_until>CURRENT_TIMESTAMP LEFT JOIN leads hl ON hl.id=h.lead_id${filter} GROUP BY pl.id,p.name,h.held_until,h.lead_id,hl.name ORDER BY p.name,pl.phase,pl.tower,pl.floor,pl.plot_number`,values)).rows;res.json({plots:isManager(req.user!.role)?plots:plots.map(p=>({...p,allocated_value:undefined,held_for_name:undefined,held_for_lead_id:undefined}))});}));
 
   app.post('/api/inventory/plots',asyncRoute(async(req,res)=>{const parsed=plotInput.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d=parsed.data;
     const item=await transaction(db,async client=>{if(!(await client.query('SELECT 1 FROM realestate_projects WHERE id=$1',[d.projectId])).rows[0])throw new HttpError(400,'Select a valid project');const plot=(await client.query<any>("INSERT INTO plots(project_id,plot_number,phase,tower,wing,floor,area,area_unit,facing,base_price,minimum_token,max_investors,status,status_override,notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13,'AVAILABLE'),$13,$14) RETURNING *",[d.projectId,d.plotNumber,d.phase,d.tower,d.wing,d.floor,d.area,d.areaUnit,d.facing,d.basePrice,d.minimumToken,d.maxInvestors,plotStatusInput(d.status),d.notes])).rows[0];await recordAudit(client,'PLOT_CREATED','PLOT',Number(plot.id),{projectId:d.projectId,plotNumber:d.plotNumber,basePrice:d.basePrice,status:plot.status});return plot;});
@@ -54,7 +54,7 @@ export function registerInventoryRoutes(app: Express, db: Db) {
     await accessiblePlot(db,req.user!,String(req.params.id));let lead:any=null;if(d.leadId){lead=await accessibleLead(db,req.user!,d.leadId,'l.id,l.name,l.workflow_status');if(lead.workflow_status==='LOST')return res.status(409).json({error:'Reopen the lead before holding a plot for it'});}
     const hold=await transaction(db,async client=>{await expireHolds(client);const plot=(await client.query<any>('SELECT * FROM plots WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];await refreshPlotStatus(client,Number(plot.id));const status=(await client.query<any>('SELECT status FROM plots WHERE id=$1',[plot.id])).rows[0].status;
       if(plot.status_override)throw new HttpError(409,`This unit is marked ${plot.status_override.toLowerCase()} and cannot be held`);if(status==='SOLD'||status==='RESERVED')throw new HttpError(409,'This unit is already fully allocated');
-      const existing=(await client.query<any>("SELECT h.*,l.name lead_name FROM plot_holds h LEFT JOIN leads l ON l.id=h.lead_id WHERE h.plot_id=$1 AND h.status='ACTIVE'",[plot.id])).rows[0];if(existing)throw new HttpError(409,`This unit is already held${existing.lead_name?` for ${existing.lead_name}`:''} until ${new Date(existing.held_until).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}. Release that hold first.`);
+      const existing=(await client.query<any>("SELECT h.*,l.name lead_name FROM plot_holds h LEFT JOIN leads l ON l.id=h.lead_id WHERE h.plot_id=$1 AND h.status='ACTIVE'",[plot.id])).rows[0];if(existing)throw new HttpError(409,`This unit is already held${isManager(req.user!.role)&&existing.lead_name?` for ${existing.lead_name}`:''} until ${new Date(existing.held_until).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}. Release that hold first.`);
       const item=(await client.query<any>('INSERT INTO plot_holds(plot_id,lead_id,held_until,reason,created_by) VALUES ($1,$2,CURRENT_TIMESTAMP+($3::numeric*INTERVAL \'1 hour\'),$4,$5) RETURNING *',[plot.id,d.leadId||null,hours,d.reason,req.user!.id])).rows[0];
       await refreshPlotStatus(client,Number(plot.id));
       if(lead)await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'DETAILS_UPDATED',$3,$4)",[lead.id,req.user!.id,`Plot ${plot.plot_number} held for ${hours} hours${d.reason?` — ${d.reason}`:''}`,{holdId:item.id,plotId:plot.id,heldUntil:item.held_until}]);
@@ -72,9 +72,9 @@ export function registerInventoryRoutes(app: Express, db: Db) {
   app.get('/api/inventory/plots/:id',asyncRoute(async(req,res)=>{await expireHolds(db);await accessiblePlot(db,req.user!,String(req.params.id));const plot=(await db.query<any>(`SELECT pl.*,p.name project_name,p.location project_location,h.id hold_id,h.held_until,h.reason hold_reason,h.lead_id held_for_lead_id,hl.name held_for_name,hu.name held_by_name,h.created_by held_by,COALESCE((SELECT SUM(ownership_percent) FROM plot_bookings WHERE plot_id=pl.id AND status<>'CANCELLED'),0)::numeric allocated_percent,(SELECT COUNT(*) FROM plot_bookings WHERE plot_id=pl.id AND status<>'CANCELLED')::int investor_count FROM plots pl JOIN realestate_projects p ON p.id=pl.project_id LEFT JOIN plot_holds h ON h.plot_id=pl.id AND h.status='ACTIVE' AND h.held_until>CURRENT_TIMESTAMP LEFT JOIN leads hl ON hl.id=h.lead_id LEFT JOIN users hu ON hu.id=h.created_by WHERE pl.id=$1`,[req.params.id])).rows[0];if(!plot)return res.status(404).json({error:'Plot not found'});
     const all=seesAllBookings(req.user!);const bookings=(await db.query<any>(`SELECT b.*,l.serial_no,${netPaidSql('b')} paid_amount FROM plot_bookings b JOIN leads l ON l.id=b.lead_id WHERE b.plot_id=$1${all?'':' AND l.assigned_to=$2'} ORDER BY b.created_at DESC`,all?[req.params.id]:[req.params.id,req.user!.id])).rows;
     const holds=(await db.query<any>('SELECT h.*,l.name lead_name,u.name created_by_name,r.name released_by_name FROM plot_holds h LEFT JOIN leads l ON l.id=h.lead_id JOIN users u ON u.id=h.created_by LEFT JOIN users r ON r.id=h.released_by WHERE h.plot_id=$1 ORDER BY h.created_at DESC LIMIT 20',[req.params.id])).rows;
-    res.json({plot,bookings,holds});}));
+    res.json({plot:isManager(req.user!.role)||Number(plot.held_by)===req.user!.id?plot:{...plot,held_for_name:undefined,held_for_lead_id:undefined,hold_reason:undefined,held_by_name:undefined},bookings:can(req.user!.role,'bookings.view')?bookings:[],holds:isManager(req.user!.role)?holds:holds.filter(h=>Number(h.created_by)===req.user!.id)});}));
 
-  app.get('/api/inventory/payment-plans',asyncRoute(async(req,res)=>{const projectId=Number(req.query.projectId||0);const plans=(await db.query<any>(`SELECT pp.*,COALESCE(json_agg(pm ORDER BY pm.sequence) FILTER(WHERE pm.id IS NOT NULL),'[]') milestones FROM payment_plans pp LEFT JOIN payment_plan_milestones pm ON pm.payment_plan_id=pp.id WHERE ($1::bigint=0 OR pp.project_id=$1) AND pp.active=TRUE GROUP BY pp.id ORDER BY pp.name`,[projectId])).rows;res.json({plans});}));
+  app.get('/api/inventory/payment-plans',asyncRoute(async(req,res)=>{const projectId=Number(req.query.projectId||0);const values:unknown[]=[projectId];const scope=projectClause(await projectAccessFor(db,req.user!),'pp.project_id',values);const plans=(await db.query<any>(`SELECT pp.*,COALESCE(json_agg(pm ORDER BY pm.sequence) FILTER(WHERE pm.id IS NOT NULL),'[]') milestones FROM payment_plans pp LEFT JOIN payment_plan_milestones pm ON pm.payment_plan_id=pp.id WHERE ($1::bigint=0 OR pp.project_id=$1) AND pp.active=TRUE ${scope} GROUP BY pp.id ORDER BY pp.name`,values)).rows;res.json({plans});}));
   app.post('/api/inventory/payment-plans',asyncRoute(async(req,res)=>{const parsed=z.object({projectId:z.coerce.number().int().positive(),name:z.string().trim().min(2).max(150),description:z.string().trim().max(800).default(''),milestones:z.array(z.object({label:z.string().trim().min(2).max(120),percentage:z.coerce.number().positive().max(100),dueDays:z.coerce.number().int().min(0).max(3650).default(0)})).min(1)}).refine(v=>Math.abs(v.milestones.reduce((sum,m)=>sum+m.percentage,0)-100)<0.01,{message:'Payment plan milestone percentages must total 100'}).safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const plan=await transaction(db,async client=>{const item=(await client.query<any>('INSERT INTO payment_plans(project_id,name,description,created_by) VALUES ($1,$2,$3,$4) RETURNING *',[parsed.data.projectId,parsed.data.name,parsed.data.description,req.user!.id])).rows[0];for(const [index,m] of parsed.data.milestones.entries())await client.query('INSERT INTO payment_plan_milestones(payment_plan_id,label,percentage,due_days,sequence) VALUES ($1,$2,$3,$4,$5)',[item.id,m.label,m.percentage,m.dueDays,index+1]);await recordAudit(client,'PAYMENT_PLAN_CREATED','PROJECT',parsed.data.projectId,{planId:item.id,name:parsed.data.name,milestones:parsed.data.milestones.length});return item;});res.status(201).json({plan});}));
   app.get('/api/inventory/eligible-leads',asyncRoute(async(req,res)=>{const all=seesAllLeads(req.user!);const leads=(await db.query(`SELECT id,serial_no,name,contact,project_name,channel_partner_id,campaign_id FROM leads WHERE workflow_status='WON' AND archived_at IS NULL${all?'':' AND assigned_to=$1'} ORDER BY name`,all?[]:[req.user!.id])).rows;res.json({leads});}));
 
@@ -86,13 +86,13 @@ export function registerInventoryRoutes(app: Express, db: Db) {
    * guard against over-allocation. A plot held for another customer cannot
    * be booked until the hold is released or expires.
    */
-  app.post('/api/inventory/plots/:id/bookings',asyncRoute(async(req,res)=>{const parsed=bookingInput.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d=parsed.data;await accessiblePlot(db,req.user!,String(req.params.id));
-    if(d.bookingDate>businessDay().date)return res.status(400).json({error:'Booking date cannot be in the future'});
-    const booking=await transaction(db,async client=>{
+  const createBooking=async(client:Db,actor:import('../auth.js').AuthUser,plotId:number|string,d:z.infer<typeof bookingInput>)=>{
+    await accessiblePlot(client,actor,plotId);
+    if(d.bookingDate>businessDay().date)throw new HttpError(400,'Booking date cannot be in the future');
       await expireHolds(client);
-      const plot=(await client.query<any>('SELECT * FROM plots WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+      const plot=(await client.query<any>('SELECT * FROM plots WHERE id=$1 FOR UPDATE',[plotId])).rows[0];
       if(plot.status_override)throw new HttpError(409,`This unit is marked ${String(plot.status_override).toLowerCase()} and cannot be booked`);
-      const all=seesAllLeads(req.user!);const lead=(await client.query<any>(`SELECT * FROM leads WHERE id=$1 AND archived_at IS NULL${all?'':' AND assigned_to=$2'} FOR UPDATE`,all?[d.leadId]:[d.leadId,req.user!.id])).rows[0];
+      const all=seesAllLeads(actor);const lead=(await client.query<any>(`SELECT * FROM leads WHERE id=$1 AND archived_at IS NULL${all?'':' AND assigned_to=$2'} FOR UPDATE`,all?[d.leadId]:[d.leadId,actor.id])).rows[0];
       if(!lead||lead.workflow_status!=='WON')throw new HttpError(400,'Only a closed-won lead can be onboarded');
       const hold=(await client.query<any>("SELECT h.*,l.name lead_name FROM plot_holds h LEFT JOIN leads l ON l.id=h.lead_id WHERE h.plot_id=$1 AND h.status='ACTIVE'",[plot.id])).rows[0];
       if(hold&&hold.lead_id&&Number(hold.lead_id)!==Number(lead.id))throw new HttpError(409,`This unit is held for ${hold.lead_name||'another customer'} until ${new Date(hold.held_until).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}`);
@@ -108,20 +108,67 @@ export function registerInventoryRoutes(app: Express, db: Db) {
       if(d.channelPartnerId&&Number(d.channelPartnerId)!==partnerId){if(partnerId&&lead.partner_lock_until&&new Date(lead.partner_lock_until)>new Date())throw new HttpError(409,'This customer is attributed to another channel partner');partnerId=Number(d.channelPartnerId);}
       if(partnerId&&!(await client.query("SELECT 1 FROM channel_partners WHERE id=$1 AND status='ACTIVE'",[partnerId])).rows[0])throw new HttpError(409,'The channel partner for this customer is not active, so no commission can be generated. Activate the partner or remove the attribution.');
       const campaignId=d.campaignId||lead.campaign_id||null;
-      const item=(await client.query<any>(`INSERT INTO plot_bookings(plot_id,lead_id,customer_name,customer_contact,quoted_price,token_amount,ownership_percent,booking_date,status,notes,created_by,campaign_id,channel_partner_id,payment_plan_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'TOKEN_PENDING',$9,$10,$11,$12,$13) RETURNING *`,[plot.id,lead.id,lead.name,lead.contact,d.quotedPrice,d.tokenAmount,ownership,d.bookingDate,d.notes,req.user!.id,campaignId,partnerId,d.paymentPlanId||null])).rows[0];
-      await bookingEvent(client,Number(item.id),req.user!.id,'CREATED',{to:'TOKEN_PENDING',amount:d.quotedPrice,data:{plotId:plot.id,leadId:lead.id,ownershipPercent:ownership,tokenAmount:d.tokenAmount,paymentPlanId:d.paymentPlanId||null,channelPartnerId:partnerId}});
+      const item=(await client.query<any>(`INSERT INTO plot_bookings(plot_id,lead_id,customer_name,customer_contact,quoted_price,token_amount,ownership_percent,booking_date,status,notes,created_by,campaign_id,channel_partner_id,payment_plan_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'TOKEN_PENDING',$9,$10,$11,$12,$13) RETURNING *`,[plot.id,lead.id,lead.name,lead.contact,d.quotedPrice,d.tokenAmount,ownership,d.bookingDate,d.notes,actor.id,campaignId,partnerId,d.paymentPlanId||null])).rows[0];
+      await bookingEvent(client,Number(item.id),actor.id,'CREATED',{to:'TOKEN_PENDING',amount:d.quotedPrice,data:{plotId:plot.id,leadId:lead.id,ownershipPercent:ownership,tokenAmount:d.tokenAmount,paymentPlanId:d.paymentPlanId||null,channelPartnerId:partnerId}});
       let steps=d.steps;if(d.paymentPlanId){const milestones=(await client.query<any>('SELECT * FROM payment_plan_milestones WHERE payment_plan_id=$1 ORDER BY sequence',[d.paymentPlanId])).rows;if(!milestones.length)throw new HttpError(400,'Payment plan has no milestones');steps=milestones.map((m:any)=>({key:`PLAN_${m.id}`,label:m.label,targetAmount:Math.round(d.quotedPrice*Number(m.percentage))/100,dueDate:new Date(new Date(`${d.bookingDate}T00:00:00Z`).getTime()+Number(m.due_days)*86400000).toISOString().slice(0,10)}));}
       const stepIds:Record<string,number>={};for(const [i,s] of steps.entries()){const step=(await client.query<any>('INSERT INTO booking_steps(booking_id,step_key,label,sequence,target_amount,due_date,status) VALUES ($1,$2,$3,$4,$5,$6,\'PENDING\') RETURNING id',[item.id,s.key,s.label,i+1,s.targetAmount??null,s.dueDate??null])).rows[0];stepIds[s.key]=Number(step.id);}
-      if(d.tokenAmount>0){const tokenStep=stepIds.TOKEN||null;const pay=(await client.query<any>("INSERT INTO booking_payments(booking_id,step_id,amount,paid_at,mode,reference,notes,received_by) VALUES ($1,$2,$3,$4,$5,$6,'Booking token amount',$7) RETURNING id",[item.id,tokenStep,d.tokenAmount,d.bookingDate,d.tokenMode,d.tokenReference,req.user!.id])).rows[0];if(tokenStep)await syncStep(client,tokenStep);await bookingEvent(client,Number(item.id),req.user!.id,'PAYMENT_RECORDED',{amount:d.tokenAmount,data:{paymentId:pay.id,mode:d.tokenMode,token:true}});}
-      await syncBookingStatus(client,Number(item.id),req.user!.id);
-      if(partnerId)await generateCommission(client,Number(item.id),partnerId,d.quotedPrice,req.user!.id);
-      if(hold)await client.query("UPDATE plot_holds SET status='CONVERTED',released_at=CURRENT_TIMESTAMP,released_by=$2,release_reason='Converted to booking' WHERE id=$1",[hold.id,req.user!.id]);
+      if(d.tokenAmount>0){const tokenStep=stepIds.TOKEN||null;const pay=(await client.query<any>("INSERT INTO booking_payments(booking_id,step_id,amount,paid_at,mode,reference,notes,received_by) VALUES ($1,$2,$3,$4,$5,$6,'Booking token amount',$7) RETURNING id",[item.id,tokenStep,d.tokenAmount,d.bookingDate,d.tokenMode,d.tokenReference,actor.id])).rows[0];if(tokenStep)await syncStep(client,tokenStep);await bookingEvent(client,Number(item.id),actor.id,'PAYMENT_RECORDED',{amount:d.tokenAmount,data:{paymentId:pay.id,mode:d.tokenMode,token:true}});}
+      await syncBookingStatus(client,Number(item.id),actor.id);
+      if(partnerId)await generateCommission(client,Number(item.id),partnerId,d.quotedPrice,actor.id);
+      if(hold)await client.query("UPDATE plot_holds SET status='CONVERTED',released_at=CURRENT_TIMESTAMP,released_by=$2,release_reason='Converted to booking' WHERE id=$1",[hold.id,actor.id]);
       await refreshPlotStatus(client,Number(plot.id));
-      await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'BOOKING_CREATED',$3,$4)",[lead.id,req.user!.id,`Booking created for plot ${plot.plot_number} (${ownership}% share)`,{bookingId:item.id,plotId:plot.id,quotedPrice:d.quotedPrice,paymentPlanId:d.paymentPlanId||null}]);
-      await audit(client,req.user!.id,'PLOT_CLIENT_ONBOARDED','PLOT',Number(plot.id),{bookingId:item.id,leadId:lead.id,quotedPrice:d.quotedPrice,tokenAmount:d.tokenAmount,ownershipPercent:ownership,channelPartnerId:partnerId,paymentPlanId:d.paymentPlanId||null});
+      await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES ($1,$2,'BOOKING_CREATED',$3,$4)",[lead.id,actor.id,`Booking created for plot ${plot.plot_number} (${ownership}% share)`,{bookingId:item.id,plotId:plot.id,quotedPrice:d.quotedPrice,paymentPlanId:d.paymentPlanId||null}]);
+      await audit(client,actor.id,'PLOT_CLIENT_ONBOARDED','PLOT',Number(plot.id),{bookingId:item.id,leadId:lead.id,quotedPrice:d.quotedPrice,tokenAmount:d.tokenAmount,ownershipPercent:ownership,channelPartnerId:partnerId,paymentPlanId:d.paymentPlanId||null});
       return (await client.query('SELECT * FROM plot_bookings WHERE id=$1',[item.id])).rows[0];
-    });res.status(201).json({booking});}));
-
+  };
+  app.post('/api/inventory/plots/:id/bookings',asyncRoute(async(req,res)=>{
+    const parsed=bookingInput.safeParse(req.body);if(!parsed.success)throw new HttpError(400,parsed.error.issues[0].message);const d=parsed.data;
+    const booking=await transaction(db,c=>createBooking(c,req.user!,String(req.params.id),d));
+    res.status(201).json({booking});
+  }));
+  app.post('/api/inventory/plots/:id/booking-requests',asyncRoute(async(req,res)=>{
+    const parsed=bookingInput.safeParse(req.body);
+    if(!parsed.success)throw new HttpError(400,parsed.error.issues[0].message);
+    const d=parsed.data;
+    if(d.tokenAmount>0)throw new HttpError(400,'Only an administrator may record a token payment');
+    const row=await transaction(db,async c=>{
+      const p=await accessiblePlot(c,req.user!,String(req.params.id));
+      const lead=(await c.query("SELECT id FROM leads WHERE id=$1 AND assigned_to=$2 AND archived_at IS NULL AND workflow_status='WON'",[d.leadId,req.user!.id])).rows[0];
+      if(!lead)throw new HttpError(404,'Eligible lead not found');
+      const item=(await c.query('INSERT INTO booking_requests(plot_id,lead_id,requested_by,payload) VALUES($1,$2,$3,$4) RETURNING *',[p.id,d.leadId,req.user!.id,JSON.stringify(d)])).rows[0];
+      await c.query("INSERT INTO notifications(user_id,title,message,notification_type,action_url) SELECT id,'Booking request pending','A salesperson submitted a booking request','BOOKING_REQUEST','/booking-requests' FROM users WHERE active AND role IN ('ADMIN','SUPER_ADMIN')");
+      await recordAudit(c,'BOOKING_REQUESTED','BOOKING_REQUEST',item.id,{plotId:p.id,leadId:d.leadId});
+      return item;
+    });res.status(201).json({request:row});
+  }));
+  app.get('/api/inventory/booking-requests',asyncRoute(async(req,res)=>{
+    const values:unknown[]=[];
+    let where='TRUE';
+    if(!isManager(req.user!.role)){values.push(req.user!.id);where+=' AND r.requested_by=$1 AND l.assigned_to=$1';}
+    where+=projectClause(await projectAccessFor(db,req.user!),'p.project_id',values);
+    const rows=(await db.query(`SELECT r.*,l.name lead_name,p.plot_number,u.name requested_by_name FROM booking_requests r JOIN leads l ON l.id=r.lead_id JOIN plots p ON p.id=r.plot_id JOIN users u ON u.id=r.requested_by WHERE ${where} ORDER BY r.id DESC LIMIT 200`,values)).rows;
+    res.json({requests:rows});
+  }));
+  app.post('/api/inventory/booking-requests/:id/decision',asyncRoute(async(req,res)=>{
+    const input=z.object({approve:z.boolean(),reason:z.string().trim().min(1).max(1000)}).safeParse(req.body);
+    if(!input.success)throw new HttpError(400,'Provide a decision and reason');
+    const row=await transaction(db,async c=>{
+      const r=(await c.query('SELECT * FROM booking_requests WHERE id=$1 FOR UPDATE',[req.params.id])).rows[0];
+      if(!r)throw new HttpError(404,'Booking request not found');
+      await accessiblePlot(c,req.user!,r.plot_id);
+      if(r.status!=='PENDING')throw new HttpError(409,'Request already decided');
+      let bookingId=null;
+      if(input.data.approve){
+        const lead=(await c.query("SELECT id FROM leads WHERE id=$1 AND assigned_to=$2 AND archived_at IS NULL AND workflow_status='WON' FOR UPDATE",[r.lead_id,r.requested_by])).rows[0];
+        if(!lead)throw new HttpError(409,'Lead ownership or status has changed');
+        const b=await createBooking(c,req.user!,r.plot_id,bookingInput.parse(r.payload));bookingId=b.id;
+      }
+      const result=(await c.query('UPDATE booking_requests SET status=$1,decided_by=$2,decided_at=CURRENT_TIMESTAMP,decision_reason=$3,booking_id=$4 WHERE id=$5 RETURNING *',[input.data.approve?'APPROVED':'REJECTED',req.user!.id,input.data.reason,bookingId,r.id])).rows[0];
+      await c.query("INSERT INTO notifications(user_id,title,message,notification_type,action_url) VALUES($1,'Booking request decided',$2,'BOOKING_REQUEST','/booking-requests')",[r.requested_by,result.status]);
+      await recordAudit(c,'BOOKING_REQUEST_DECIDED','BOOKING_REQUEST',r.id,{status:result.status,reason:input.data.reason,bookingId});
+      return result;
+    });res.json({request:row});
+  }));
   app.get('/api/inventory/bookings/:id',asyncRoute(async(req,res)=>{await accessibleBooking(db,req.user!,String(req.params.id));const booking=(await db.query<any>(`SELECT b.*,pl.plot_number,pl.area,pl.area_unit,pl.max_investors,p.name project_name,l.serial_no,l.assigned_to,cp.name channel_partner_name,cb.name cancelled_by_name,${netPaidSql('b')} paid_amount FROM plot_bookings b JOIN plots pl ON pl.id=b.plot_id JOIN realestate_projects p ON p.id=pl.project_id JOIN leads l ON l.id=b.lead_id LEFT JOIN channel_partners cp ON cp.id=b.channel_partner_id LEFT JOIN users cb ON cb.id=b.cancelled_by WHERE b.id=$1`,[req.params.id])).rows[0];if(!booking)return res.status(404).json({error:'Booking not found'});
     const totals=totalsForClient(await bookingTotals(db,Number(booking.id)));
     const steps=(await db.query(`SELECT s.*,COALESCE((SELECT SUM(amount) FROM booking_payments WHERE step_id=s.id AND status='RECORDED'),0)::numeric paid_amount FROM booking_steps s WHERE booking_id=$1 ORDER BY sequence`,[req.params.id])).rows;

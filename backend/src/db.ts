@@ -1,3 +1,4 @@
+import { currentContext } from './context.js';
 import { passwordSchema } from './security/passwords.js';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
@@ -59,7 +60,7 @@ async function ensureInitialAdministrator(db: Db, log: (message: string) => void
   const email = (process.env.SEED_ADMIN_EMAIL || 'admin@gomatavision.com').toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD || 'Gomata@123';
   await db.query(
-    "INSERT INTO users(name,email,password_hash,role,password_changed_at) VALUES ($1,$2,$3,'ADMIN',CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING",
+    "INSERT INTO users(name,email,password_hash,role,password_changed_at) VALUES ($1,$2,$3,'SUPER_ADMIN',CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING",
     ['Gomata Administrator', email, await bcrypt.hash(password, 12)]
   );
   log(`Created the initial administrator account ${email}`);
@@ -74,6 +75,7 @@ export async function transaction<T>(db: Db, work: (client: Db) => Promise<T>): 
 
   try {
     await client.query('BEGIN');
+    await client.query("SELECT set_config('gomata.licence_actor',$1,true)",[String(currentContext()?.userId||'')]);
     const result = await work(client);
     await client.query('COMMIT');
     return result;

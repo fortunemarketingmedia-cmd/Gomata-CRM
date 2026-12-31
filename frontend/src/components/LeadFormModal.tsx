@@ -39,6 +39,7 @@ export function LeadFormModal({
         void api<{ exists: boolean; restricted?: boolean; lead?: Lead; history?: Activity[] }>(`/leads/check-contact/${encodeURIComponent(contact)}`)
           .then(result => setDuplicates(current => {
             const next = { ...current };
+            if(result.exists&&!result.lead){toast.show('This contact is already registered.','error');}
             if (result.lead) next[row.key] = { lead: result.lead, history: result.history || [], restricted: result.restricted };
             else delete next[row.key];
             return next;

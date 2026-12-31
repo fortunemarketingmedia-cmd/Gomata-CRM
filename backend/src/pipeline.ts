@@ -1,6 +1,7 @@
 import type { Express, NextFunction, Request, Response } from 'express';
 import { recordAudit } from './services/audit.js';
 import { z } from 'zod';
+import { leadProjectScope } from './security/scope.js';
 import type { Db } from './db.js';
 import { transaction } from './db.js';
 
@@ -132,7 +133,7 @@ function positionOf(stages: PipelineStage[], key: string) {
 
 const asyncRoute = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => void fn(req, res, next).catch(next);
-const isManager = (role?: string) => role === 'ADMIN' || role === 'MANAGER';
+const isManager = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN';
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Choose a valid colour');
 
 function slugKey(label: string) {
@@ -141,10 +142,10 @@ function slugKey(label: string) {
 }
 
 export function registerPipelineStageRoutes(app: Express, db: Db) {
-  app.get('/api/pipeline-stages', asyncRoute(async (_req, res) => {
+  app.get('/api/pipeline-stages', asyncRoute(async (req, res) => {
     const stages = await loadStages(db);
     const counts = (await db.query<{ workflow_status: string; count: number }>(
-      'SELECT workflow_status,COUNT(*)::int count FROM leads WHERE archived_at IS NULL GROUP BY workflow_status'
+      `SELECT workflow_status,COUNT(*)::int count FROM leads l WHERE archived_at IS NULL${isManager(req.user!.role)?'':' AND assigned_to='+Number(req.user!.id)+leadProjectScope(req.user!)} GROUP BY workflow_status`
     )).rows;
     const byStage = new Map(counts.map(row => [row.workflow_status, Number(row.count)]));
     res.json({

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Db } from '../db.js';
 import { transaction } from '../db.js';
 import { asyncRoute, HttpError } from '../http.js';
-import { seesAllLeads } from '../security/scope.js';
+import { seesAllLeads, leadProjectScope, accessibleLead, accessiblePlot, projectAccessFor } from '../security/scope.js';
 import { audit } from '../services/crm.js';
 import { applyStageChange, cancelPendingReminders } from '../services/workflow.js';
 
@@ -27,11 +27,11 @@ export function registerSiteVisitRoutes(app: Express, db: Db) {
   const visitPatch=z.object({projectId:z.coerce.number().int().positive().nullable().optional(),plotId:z.coerce.number().int().positive().nullable().optional(),scheduledAt:z.string().datetime().optional(),status:z.enum(['SCHEDULED','CONFIRMED','COMPLETED','CANCELLED','NO_SHOW','RESCHEDULED']).optional(),notes:z.string().trim().max(1200).optional(),feedback:z.string().trim().max(1200).optional(),customerInterest:z.enum(['HIGH','MEDIUM','LOW','NONE']).nullable().optional(),nextAction:z.string().trim().max(500).optional(),reason:z.string().trim().max(500).optional(),nextFollowupAt:z.string().datetime().optional()});
 
   app.get('/api/site-visits',asyncRoute(async(req,res)=>{const values:unknown[]=[];let where='l.archived_at IS NULL';const status=String(req.query.status||'');if(['SCHEDULED','CONFIRMED','COMPLETED','CANCELLED','NO_SHOW','RESCHEDULED'].includes(status)){values.push(status);where+=` AND sv.status=$${values.length}`;}if(!seesAllLeads(req.user!)){values.push(req.user!.id);where+=` AND l.assigned_to=$${values.length}`;}
-    const visits=(await db.query(`SELECT sv.*,l.name lead_name,l.contact,l.serial_no,l.workflow_status,u.name assigned_name,COALESCE(p.name,l.project_name) project_name,pl.plot_number FROM site_visits sv JOIN leads l ON l.id=sv.lead_id JOIN users u ON u.id=l.assigned_to LEFT JOIN realestate_projects p ON p.id=sv.project_id LEFT JOIN plots pl ON pl.id=sv.plot_id WHERE ${where} ORDER BY sv.scheduled_at DESC`,values)).rows;res.json({visits});}));
+    where+=leadProjectScope(req.user!);const visits=(await db.query(`SELECT sv.*,l.name lead_name,l.contact,l.serial_no,l.workflow_status,u.name assigned_name,COALESCE(p.name,l.project_name) project_name,pl.plot_number FROM site_visits sv JOIN leads l ON l.id=sv.lead_id JOIN users u ON u.id=l.assigned_to LEFT JOIN realestate_projects p ON p.id=sv.project_id LEFT JOIN plots pl ON pl.id=sv.plot_id WHERE ${where} ORDER BY sv.scheduled_at DESC`,values)).rows;res.json({visits});}));
 
   app.post('/api/site-visits',asyncRoute(async(req,res)=>{const parsed=visitInput.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d=parsed.data;
     const visit=await transaction(db,async client=>{const all=seesAllLeads(req.user!);const lead=(await client.query<any>(`SELECT * FROM leads WHERE id=$1 AND archived_at IS NULL${all?'':' AND assigned_to=$2'} FOR UPDATE`,all?[d.leadId]:[d.leadId,req.user!.id])).rows[0];if(!lead)throw new HttpError(404,'Lead not found');
-      let projectName:string|undefined;if(d.projectId){const project=(await client.query<any>('SELECT name FROM realestate_projects WHERE id=$1',[d.projectId])).rows[0];if(!project)throw new HttpError(400,'Select a valid project');projectName=project.name;}
+      await accessibleLead(client,req.user!,d.leadId);if(d.plotId)await accessiblePlot(client,req.user!,d.plotId);const allowed=await projectAccessFor(client,req.user!);if(d.projectId&&allowed&&!allowed.includes(d.projectId))throw new HttpError(403,'Project access denied');let projectName:string|undefined;if(d.projectId){const project=(await client.query<any>('SELECT name FROM realestate_projects WHERE id=$1',[d.projectId])).rows[0];if(!project)throw new HttpError(400,'Select a valid project');projectName=project.name;}
       if(d.plotId&&!(await client.query('SELECT 1 FROM plots WHERE id=$1 AND ($2::bigint IS NULL OR project_id=$2)',[d.plotId,d.projectId||null])).rows[0])throw new HttpError(400,'That plot does not belong to the selected project');
       // Booking a visit is itself proof of contact, so any open lead may go straight to Site Visit; closed leads must be reopened first.
       if(lead.workflow_status==='WON'||lead.workflow_status==='LOST')throw new HttpError(409,'Reopen this lead from the Sales Pipeline before scheduling a visit');
@@ -44,7 +44,7 @@ export function registerSiteVisitRoutes(app: Express, db: Db) {
 
   app.patch('/api/site-visits/:id',asyncRoute(async(req,res)=>{const parsed=visitPatch.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:parsed.error.issues[0]?.message});const d=parsed.data;
     const visit=await transaction(db,async client=>{const all=seesAllLeads(req.user!);const current=(await client.query<any>(`SELECT sv.*,l.assigned_to,l.workflow_status,l.archived_at FROM site_visits sv JOIN leads l ON l.id=sv.lead_id WHERE sv.id=$1${all?'':' AND l.assigned_to=$2'} FOR UPDATE OF sv`,all?[req.params.id]:[req.params.id,req.user!.id])).rows[0];if(!current||current.archived_at)throw new HttpError(404,'Site visit not found');
-      const open=ACTIVE.includes(current.status);const nextStatus=d.status&&d.status!==current.status?d.status:null;
+      await accessibleLead(client,req.user!,current.lead_id);if(d.plotId)await accessiblePlot(client,req.user!,d.plotId);const allowed=await projectAccessFor(client,req.user!);if(d.projectId&&allowed&&!allowed.includes(d.projectId))throw new HttpError(403,'Project access denied');const open=ACTIVE.includes(current.status);const nextStatus=d.status&&d.status!==current.status?d.status:null;
       // The visit form sends the current time back unchanged; only a real change counts as a reschedule.
       const moved=d.scheduledAt&&new Date(d.scheduledAt).getTime()!==new Date(current.scheduled_at).getTime()?d.scheduledAt:null;
       if(!open&&(nextStatus||moved))throw new HttpError(409,`This visit is already ${String(current.status).toLowerCase().replace('_',' ')}; schedule a new visit instead`);

@@ -11,6 +11,7 @@ import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles.css';
+import {PersonalDashboard,ReceptionPage,WorkUpdatesPage,LicencesPage,BookingRequestsPage} from './pages/StaffWorkspacePage';
 
 // Each page is its own chunk, so the first load only fetches the shell and the page being opened.
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
@@ -50,6 +51,7 @@ function RequirePermission({ permission, children }: { permission: string; child
   return can(permission) ? children : <Navigate to="/" replace />;
 }
 
+function Home(){const {can}=useAuth();return can('dashboard.view')?<DashboardPage/>:<PersonalDashboard/>;}
 function LoginRoute() {
   const { user, loading } = useAuth();
   if (loading)
@@ -80,19 +82,23 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 
             {/* Protected CRM routes */}
             <Route element={<Protected />}>
-              <Route index element={<DashboardPage />} />
-              <Route path="gre" element={<LeadsPage />} />
-              <Route path="gre/:id" element={<LeadDetailPage />} />
-              <Route path="sales-pipeline" element={<SalesPipelinePage />} />
-              <Route path="follow-ups" element={<FollowupsPage />} />
+              <Route index element={<Home />} />
+              <Route path="work-updates" element={<WorkUpdatesPage/>}/>
+              <Route path="reception" element={<RequirePermission permission="reception.view"><ReceptionPage/></RequirePermission>}/>
+              <Route path="licences" element={<RequirePermission permission="licences.view"><LicencesPage/></RequirePermission>}/>
+              <Route path="booking-requests" element={<RequirePermission permission="bookings.request"><BookingRequestsPage/></RequirePermission>}/>
+              <Route path="gre" element={<RequirePermission permission="leads.view"><LeadsPage /></RequirePermission>} />
+              <Route path="gre/:id" element={<RequirePermission permission="leads.view"><LeadDetailPage /></RequirePermission>} />
+              <Route path="sales-pipeline" element={<RequirePermission permission="leads.view"><SalesPipelinePage /></RequirePermission>} />
+              <Route path="follow-ups" element={<RequirePermission permission="followups.manage"><FollowupsPage /></RequirePermission>} />
               <Route path="calendar" element={<CalendarPage />} />
-              <Route path="inventory" element={<InventoryPage />} />
-              <Route path="inventory/plots/:id" element={<PlotDetailPage />} />
-              <Route path="inventory/bookings/:id" element={<BookingDetailPage />} />
+              <Route path="inventory" element={<RequirePermission permission="inventory.view"><InventoryPage /></RequirePermission>} />
+              <Route path="inventory/plots/:id" element={<RequirePermission permission="inventory.view"><PlotDetailPage /></RequirePermission>} />
+              <Route path="inventory/bookings/:id" element={<RequirePermission permission="bookings.view"><BookingDetailPage /></RequirePermission>} />
               <Route path="campaigns" element={<RequirePermission permission="campaigns.view"><CampaignsPage /></RequirePermission>} />
-              <Route path="site-visits" element={<SiteVisitsPage />} />
+              <Route path="site-visits" element={<RequirePermission permission="followups.manage"><SiteVisitsPage /></RequirePermission>} />
               <Route path="channel-partners" element={<RequirePermission permission="partners.view"><ChannelPartnersPage /></RequirePermission>} />
-              <Route path="analytics" element={<AnalyticsPage />} />
+              <Route path="analytics" element={<RequirePermission permission="dashboard.view"><AnalyticsPage /></RequirePermission>} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>

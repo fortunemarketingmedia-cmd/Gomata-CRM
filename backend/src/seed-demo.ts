@@ -49,7 +49,7 @@ const PROJECTS = [
   { name: 'Sunrise Meadows', location: 'Undri, Pune', description: 'Affordable residential plots with ready infrastructure.', base: 1900000 }
 ];
 const TEAM = [
-  ['Priya Sharma', 'MANAGER'], ['Rohit Kulkarni', 'SALES_EXECUTIVE'], ['Sneha Patil', 'SALES_EXECUTIVE'], ['Amit Deshmukh', 'GRE_EXECUTIVE'], ['Kavya Iyer', 'SALES_EXECUTIVE']
+  ['Priya Sharma', 'ADMIN'], ['Rohit Kulkarni', 'SALESPERSON'], ['Sneha Patil', 'SALESPERSON'], ['Amit Deshmukh', 'SALESPERSON'], ['Kavya Iyer', 'SALESPERSON']
 ] as const;
 
 async function main() {
@@ -65,8 +65,9 @@ async function main() {
       payment_plan_milestones, payment_plans, project_sales_assignments, plots, channel_partner_projects, channel_partner_documents,
       channel_partner_sessions, commission_slabs, channel_partners, campaigns, realestate_projects, password_reset_requests, audit_logs
       RESTART IDENTITY CASCADE`);
-    await client.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role<>'ADMIN')");
-    await client.query("DELETE FROM users WHERE role<>'ADMIN'");
+    await client.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role<>'SUPER_ADMIN')");
+    await client.query("UPDATE users SET active=FALSE WHERE role<>'SUPER_ADMIN' AND active AND email LIKE '%@demo.gomatavision.local'");
+    await client.query("UPDATE licence_limits SET seat_limit=GREATEST(seat_limit,allocated+10) WHERE role IN ('ADMIN','SALESPERSON')");
     await client.query('DELETE FROM pipeline_stages');
     await insertBuiltinStages(client);
     await seed(client);
@@ -76,13 +77,13 @@ async function main() {
 }
 
 async function seed(db: Db) {
-  const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' ORDER BY id LIMIT 1")).rows[0];
+  const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='SUPER_ADMIN' ORDER BY id LIMIT 1")).rows[0];
   if (!admin) throw new Error('No administrator account exists; start the app once to create it.');
   const unusable = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
   const team: number[] = [admin.id];
   for (const [name, role] of TEAM) {
     const email = `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@demo.gomatavision.local`;
-    team.push((await db.query<{ id: number }>('INSERT INTO users(name,email,password_hash,role) VALUES ($1,$2,$3,$4) RETURNING id', [name, email, unusable, role])).rows[0].id);
+    team.push((await db.query<{ id: number }>('INSERT INTO users(name,email,password_hash,role) VALUES ($1,$2,$3,$4) ON CONFLICT(email) DO UPDATE SET active=TRUE,role=EXCLUDED.role RETURNING id', [name, email, unusable, role])).rows[0].id);
   }
   const sellers = team.slice(1);
 

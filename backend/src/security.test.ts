@@ -30,6 +30,8 @@ const testDatabaseUrl = (() => {
   url.pathname = '/gomata_crm_test';
   return url.toString();
 })();
+const isolatedTestUrl=new URL(testDatabaseUrl);
+if(!['127.0.0.1','localhost','::1'].includes(isolatedTestUrl.hostname)||isolatedTestUrl.pathname!=='/gomata_crm_test')throw new Error('Refusing destructive test setup outside local gomata_crm_test');
 const pool = new pg.Pool({ connectionString: testDatabaseUrl });
 const db = pool as Db;
 after(async () => { setMailTransport(null); await pool.end(); });
@@ -43,6 +45,7 @@ async function freshDatabase() {
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
   await migrate(pool);
+  await pool.query("UPDATE licence_limits SET seat_limit=100");
   app = createApp(pool);
 }
 
@@ -78,17 +81,17 @@ test('every registered API route has an access policy rule and no rule is stale'
 });
 
 test('permission matrix, masking, password and upload helpers', () => {
+  assert.equal(can('SUPER_ADMIN', 'staff.manage'), true);
   assert.equal(can('ADMIN', 'staff.manage'), true);
-  assert.equal(can('MANAGER', 'staff.manage'), false);
-  assert.equal(can('MANAGER', 'staff.view'), true);
-  assert.equal(can('MANAGER', 'audit.view'), false);
-  assert.equal(can('MANAGER', 'integrations.manage'), false);
-  assert.equal(can('SALES_EXECUTIVE', 'payments.record'), true);
-  assert.equal(can('SALES_EXECUTIVE', 'bookings.view_all'), false);
-  assert.equal(can('GRE_EXECUTIVE', 'bookings.view'), false);
-  assert.equal(can('GRE_EXECUTIVE', 'partners.view'), false);
+  assert.equal(can('ADMIN', 'staff.view'), true);
+  assert.equal(can('ADMIN', 'audit.view'), false);
+  assert.equal(can('ADMIN', 'integrations.manage'), false);
+  assert.equal(can('SALESPERSON', 'payments.record'), false);
+  assert.equal(can('SALESPERSON', 'bookings.view_all'), false);
+  assert.equal(can('SALESPERSON', 'bookings.view'), false);
+  assert.equal(can('SALESPERSON', 'partners.view'), false);
   assert.equal(can('UNKNOWN', 'dashboard.view'), false);
-  assert.deepEqual([...ROLES], ['ADMIN', 'MANAGER', 'GRE_EXECUTIVE', 'SALES_EXECUTIVE']);
+  assert.deepEqual([...ROLES], ['SUPER_ADMIN','ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON']);
   assert.equal(maskAadhaar('123456789012'), 'XXXX XXXX 9012');
   assert.equal(maskPan('ABCDE1234F'), 'ABCXXXX34F');
   const shown = presentPartner({ id: 1, password_hash: 'secret', aadhaar_number: '123456789012', pan_number: 'ABCDE1234F', failed_login_count: 2 });
@@ -108,10 +111,10 @@ test('permission matrix, masking, password and upload helpers', () => {
 test('roles are enforced on every module and direct API requests cannot bypass them', async () => {
   await freshDatabase();
   const adminAgent = await admin();
-  await addUser('Manager', 'manager@example.com', 'MANAGER');
-  await addUser('Reception', 'gre@example.com', 'GRE_EXECUTIVE');
-  const salesA = await addUser('Sales A', 'sales.a@example.com', 'SALES_EXECUTIVE');
-  await addUser('Sales B', 'sales.b@example.com', 'SALES_EXECUTIVE');
+  await addUser('Manager', 'manager@example.com', 'ADMIN');
+  await addUser('Reception', 'gre@example.com', 'RECEPTIONIST');
+  const salesA = await addUser('Sales A', 'sales.a@example.com', 'SALESPERSON');
+  await addUser('Sales B', 'sales.b@example.com', 'SALESPERSON');
   const manager = await signIn('manager@example.com');
   const gre = await signIn('gre@example.com');
   const sellerA = await signIn('sales.a@example.com');
@@ -123,10 +126,10 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   await db.query("UPDATE leads SET workflow_status='WON' WHERE id=$1", [ownLead.id]);
   const project = (await adminAgent.post('/api/inventory/projects').send({ name: 'Green Acres' })).body.project;
   const plot = (await adminAgent.post('/api/inventory/plots').send({ projectId: project.id, plotNumber: 'A-1', area: 1000, basePrice: 2500000 })).body.plot;
-  const booking = await sellerA.post(`/api/inventory/plots/${plot.id}/bookings`).send({ leadId: ownLead.id, quotedPrice: 2500000, tokenAmount: 0, bookingDate: '2026-12-10', steps: [{ key: 'TOKEN', label: 'Token' }] });
+  const booking = await adminAgent.post(`/api/inventory/plots/${plot.id}/bookings`).send({ leadId: ownLead.id, quotedPrice: 2500000, tokenAmount: 0, bookingDate: '2026-12-10', steps: [{ key: 'TOKEN', label: 'Token' }] });
   assert.equal(booking.status, 201, JSON.stringify(booking.body));
   const bookingId = booking.body.booking.id;
-  const payment = await sellerA.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 100000, paidAt: '2026-12-11', mode: 'UPI' });
+  const payment = await adminAgent.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 100000, paidAt: '2026-12-11', mode: 'UPI' });
   assert.equal(payment.status, 201);
   const partner = (await adminAgent.post('/api/channel-partners').send({ name: 'Realty Partner', phone: '9822200001', email: 'partner@example.com', password: PASSWORD, aadhaarNumber: '123456789012', panNumber: 'ABCDE1234F' })).body.partner;
 
@@ -138,7 +141,7 @@ test('roles are enforced on every module and direct API requests cannot bypass t
 
   // GRE: no staff, audit, integrations, campaigns, partner records, bookings, payments or KYC.
   const forbiddenForGre: Array<[string, string, unknown?]> = [
-    ['get', '/api/staff'], ['post', '/api/staff', { name: 'X', email: 'x@example.com', role: 'ADMIN' }], ['get', '/api/audit-logs'],
+    ['get', '/api/staff'], ['post', '/api/staff', { name: 'X', email: 'x@example.com', role: 'SUPER_ADMIN' }], ['get', '/api/audit-logs'],
     ['get', '/api/integrations'], ['put', '/api/integrations/META', { enabled: true, displayName: 'Meta' }],
     ['get', '/api/campaigns'], ['get', `/api/channel-partners/${partner.id}/documents`], ['patch', `/api/channel-partners/${partner.id}/verification`, { status: 'VERIFIED' }],
     ['patch', `/api/channel-partners/${partner.id}`, { name: 'Hacked' }], ['get', '/api/channel-partners/report'],
@@ -156,7 +159,7 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   assert.ok(denied >= forbiddenForGre.length, 'denied requests are audited');
 
   // GRE may pick a partner but only sees directory fields.
-  const directory = await gre.get('/api/channel-partners');
+  const directory = await sellerA.get('/api/channel-partners');
   assert.equal(directory.status, 200);
   const entry = directory.body.partners.find((item: any) => item.id === partner.id);
   assert.deepEqual(Object.keys(entry).sort(), ['company', 'id', 'name', 'projects', 'status', 'verification_status']);
@@ -165,38 +168,39 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   assert.equal((await sellerB.get(`/api/leads/${ownLead.id}`)).status, 404);
   assert.equal((await sellerB.patch(`/api/leads/${ownLead.id}`).send({ name: 'Changed' })).status, 404);
   assert.equal((await sellerB.post(`/api/leads/${ownLead.id}/whatsapp`).send({ message: 'Hi' })).status, 404);
-  assert.equal((await sellerB.get(`/api/inventory/bookings/${bookingId}`)).status, 404);
-  assert.equal((await sellerB.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 5, paidAt: '2026-12-11', mode: 'CASH' })).status, 404);
-  assert.equal((await sellerB.get(`/api/inventory/payments/${payment.body.payment.id}/receipt`)).status, 404);
-  assert.equal((await sellerB.get(`/api/inventory/bookings/${bookingId}/demand-notice`)).status, 404);
-  assert.equal((await sellerB.post(`/api/inventory/bookings/${bookingId}/documents`).send({ documentType: 'KYC', fileName: 'a.pdf', mimeType: 'application/pdf', data: Buffer.from('%PDF-1').toString('base64') })).status, 404);
+  assert.equal((await sellerB.get(`/api/inventory/bookings/${bookingId}`)).status, 403);
+  assert.equal((await sellerB.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 5, paidAt: '2026-12-11', mode: 'CASH' })).status, 403);
+  assert.equal((await sellerB.get(`/api/inventory/payments/${payment.body.payment.id}/receipt`)).status, 403);
+  assert.equal((await sellerB.get(`/api/inventory/bookings/${bookingId}/demand-notice`)).status, 403);
+  assert.equal((await sellerB.post(`/api/inventory/bookings/${bookingId}/documents`).send({ documentType: 'KYC', fileName: 'a.pdf', mimeType: 'application/pdf', data: Buffer.from('%PDF-1').toString('base64') })).status, 403);
   const freePlot = (await adminAgent.post('/api/inventory/plots').send({ projectId: project.id, plotNumber: 'A-2', area: 900, basePrice: 2000000 })).body.plot;
   const stolenBooking = await sellerB.post(`/api/inventory/plots/${freePlot.id}/bookings`).send({ leadId: ownLead.id, quotedPrice: 1, bookingDate: '2026-12-10', steps: [{ key: 'T', label: 'Token' }] });
-  assert.equal(stolenBooking.status, 400, 'cannot book another executive\'s customer');
+  assert.equal(stolenBooking.status, 403, 'cannot book another executive\'s customer');
   assert.equal((await sellerB.get('/api/inventory/eligible-leads')).body.leads.length, 0);
   assert.equal((await sellerB.get(`/api/inventory/plots/${plot.id}`)).body.bookings.length, 0);
-  const collections = (await sellerB.get('/api/dashboard')).body;
+  const collections = (await sellerB.get('/api/personal-dashboard')).body;
   assert.equal(JSON.stringify(collections).includes('2500000'), false, 'company booking value is hidden from other sales executives');
   const duplicateCheck = await sellerB.get('/api/leads/check-contact/9811100001');
   assert.equal(duplicateCheck.body.exists, true);
   assert.equal(duplicateCheck.body.restricted, true);
   assert.equal(duplicateCheck.body.history, undefined);
-  assert.deepEqual(Object.keys(duplicateCheck.body.lead).sort(), ['assigned_name', 'lead_type', 'name']);
+  assert.equal(duplicateCheck.body.lead,undefined);
   const duplicateCreate = await sellerB.post('/api/leads').send(lead('9811100001'));
   assert.equal(duplicateCreate.status, 409);
-  assert.equal(duplicateCreate.body.lead.id, undefined);
+  assert.equal(duplicateCreate.body.lead, undefined);
 
   // Sales A keeps full access to their own records; a milestone from another booking is rejected.
-  assert.equal((await sellerA.get(`/api/inventory/bookings/${bookingId}`)).status, 200);
-  assert.equal((await sellerA.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 5, paidAt: '2026-12-11', mode: 'CASH', stepId: 999999 })).status, 400);
+  assert.equal((await sellerA.get(`/api/inventory/bookings/${bookingId}`)).status, 403);
+  assert.equal((await sellerA.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 5, paidAt: '2026-12-11', mode: 'CASH', stepId: 999999 })).status, 403);
   assert.equal((await sellerA.patch(`/api/inventory/bookings/${bookingId}`).send({ status: 'CANCELLED' })).status, 403, 'only managers change booking status');
 
   // Managers: view staff but not manage it, no audit log, no integrations; full booking access.
   assert.equal((await manager.get('/api/staff')).status, 200);
-  assert.equal((await manager.post('/api/staff').send({ name: 'New Admin', email: 'na@example.com', role: 'ADMIN' })).status, 403);
-  assert.equal((await manager.post(`/api/staff/${salesA}/deactivate`)).status, 403);
-  for (const [method, path] of [['patch', `/api/staff/${salesA}`], ['post', `/api/staff/${salesA}/activate`], ['post', `/api/staff/${salesA}/reset-password`], ['post', `/api/staff/${salesA}/revoke-sessions`]] as const) {
-    assert.equal((await manager[method](path).send({ role: 'ADMIN' })).status, 403, `manager must not ${method.toUpperCase()} ${path}`);
+  assert.equal((await manager.post('/api/staff').send({ name: 'New Admin', email: 'na@example.com', role: 'SUPER_ADMIN' })).status, 403);
+  assert.equal((await manager.post(`/api/staff/${salesA}/deactivate`)).status, 200);
+  assert.equal((await manager.post(`/api/staff/${salesA}/activate`)).status,200);
+  for (const [method, path] of [['patch', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/activate`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/reset-password`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/revoke-sessions`]] as const) {
+    assert.equal((await manager[method](path).send({ role: 'SUPER_ADMIN' })).status, 404, `manager must not ${method.toUpperCase()} ${path}`);
   }
   const managerStaffView = JSON.stringify((await manager.get(`/api/staff/${salesA}`)).body);
   assert.doesNotMatch(managerStaffView, /password_hash|token_hash|\$2[aby]\$/, 'staff records never carry password or token hashes');
@@ -215,14 +219,14 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   const restricted = await signIn('sales.a@example.com');
   assert.deepEqual((await restricted.get('/api/auth/me')).body.projectIds, [Number(other.id)]);
   assert.equal((await restricted.get(`/api/inventory/plots/${plot.id}`)).status, 404);
-  assert.equal((await restricted.get(`/api/inventory/bookings/${bookingId}`)).status, 404);
+  assert.equal((await restricted.get(`/api/inventory/bookings/${bookingId}`)).status, 403);
   assert.deepEqual((await restricted.get('/api/inventory/projects')).body.projects.map((item: any) => item.name), ['Other Project']);
 
   // Sensitive operations are audited with the acting user.
   const actions = (await db.query<{ action: string }>('SELECT DISTINCT action FROM audit_logs')).rows.map(row => row.action);
   for (const action of ['LOGIN', 'PLOT_CLIENT_ONBOARDED', 'PAYMENT_RECORDED', 'PARTNER_CREATED', 'PROJECT_CREATED', 'STAFF_UPDATED', 'ACCESS_DENIED']) assert.ok(actions.includes(action), `audit action ${action}`);
   const paymentAudit = (await db.query<any>("SELECT * FROM audit_logs WHERE action='PAYMENT_RECORDED' ORDER BY id LIMIT 1")).rows[0];
-  assert.equal(Number(paymentAudit.user_id), salesA);
+  assert.equal(Number(paymentAudit.user_id), Number(ownLead.created_by) === salesA ? Number((await adminAgent.get('/api/auth/me')).body.user.id) : salesA);
   assert.equal(paymentAudit.actor_type, 'USER');
   assert.ok(paymentAudit.request_id);
 });
@@ -230,13 +234,13 @@ test('roles are enforced on every module and direct API requests cannot bypass t
 test('staff lifecycle: create with set-up link, edit, deactivate and reactivate revoke access immediately', async () => {
   await freshDatabase();
   const adminAgent = await admin();
-  const created = await adminAgent.post('/api/staff').send({ name: 'New Executive', email: 'New.Exec@Example.com', role: 'SALES_EXECUTIVE' });
+  const created = await adminAgent.post('/api/staff').send({ name: 'New Executive', email: 'New.Exec@Example.com', role: 'SALESPERSON' });
   assert.equal(created.status, 201);
   assert.equal(created.body.staff.email, 'new.exec@example.com');
   assert.equal(created.body.staff.password_hash, undefined);
   const token = tokenFrom(created.body.setupLink);
   assert.ok(token.length >= 32);
-  assert.equal((await adminAgent.post('/api/staff').send({ name: 'Dup', email: 'new.exec@example.com', role: 'GRE_EXECUTIVE' })).status, 409);
+  assert.equal((await adminAgent.post('/api/staff').send({ name: 'Dup', email: 'new.exec@example.com', role: 'SALESPERSON' })).status, 409);
 
   // The set-up link is checked, used once, and stored only as a hash.
   assert.equal((await db.query('SELECT 1 FROM password_reset_tokens WHERE token_hash=$1', [token])).rowCount, 0);
@@ -249,11 +253,11 @@ test('staff lifecycle: create with set-up link, edit, deactivate and reactivate 
   const id = created.body.staff.id;
 
   // Editing the role revokes sessions; the user's permissions follow the new role.
-  assert.equal((await adminAgent.patch(`/api/staff/${id}`).send({ role: 'GRE_EXECUTIVE' })).status, 200);
+  assert.equal((await adminAgent.patch(`/api/staff/${id}`).send({ role: 'EMPLOYEE' })).status, 200);
   assert.equal((await exec.get('/api/leads')).status, 401);
   const asGre = await signIn('new.exec@example.com', 'Welcome-2026-crm');
   const me = (await asGre.get('/api/auth/me')).body;
-  assert.equal(me.user.role, 'GRE_EXECUTIVE');
+  assert.equal(me.user.role, 'EMPLOYEE');
   assert.equal(me.permissions.includes('bookings.view'), false);
 
   // Deactivation signs out everywhere and blocks sign-in; reactivation restores it.
@@ -266,7 +270,7 @@ test('staff lifecycle: create with set-up link, edit, deactivate and reactivate 
   // Guard rails: no self-deactivation, no self role change, the last administrator stays.
   const adminId = (await adminAgent.get('/api/auth/me')).body.user.id;
   assert.equal((await adminAgent.post(`/api/staff/${adminId}/deactivate`)).status, 400);
-  assert.equal((await adminAgent.patch(`/api/staff/${adminId}`).send({ role: 'MANAGER' })).status, 400);
+  assert.equal((await adminAgent.patch(`/api/staff/${adminId}`).send({ role: 'ADMIN' })).status, 400);
 
   // Admin-issued reset link and forced sign-out.
   const reset = await adminAgent.post(`/api/staff/${id}/reset-password`).send({});
@@ -282,7 +286,7 @@ test('staff lifecycle: create with set-up link, edit, deactivate and reactivate 
 
 test('sign-in lockout, logout, cookie flags, change password and session expiry', async () => {
   await freshDatabase();
-  await addUser('Locked User', 'lock@example.com', 'SALES_EXECUTIVE');
+  await addUser('Locked User', 'lock@example.com', 'SALESPERSON');
   const attempt = (password: string) => request(app).post('/api/auth/login').send({ email: 'lock@example.com', password });
   for (let i = 0; i < 5; i++) assert.equal((await attempt('wrong-password-1')).status, 401);
   const blocked = await attempt(PASSWORD);
@@ -355,7 +359,7 @@ test('default administrator credentials cannot be used in production', async () 
 test('password reset by e-mail: generic response, expiry and single use, for staff and partners', async () => {
   await freshDatabase();
   setMailTransport(async mail => { mails.push(mail); });
-  await addUser('Reset User', 'reset@example.com', 'MANAGER');
+  await addUser('Reset User', 'reset@example.com', 'ADMIN');
   const generic = await request(app).post('/api/auth/forgot-password').send({ email: 'missing@example.com' });
   const known = await request(app).post('/api/auth/forgot-password').send({ email: 'RESET@example.com' });
   assert.equal(generic.status, 200);
@@ -480,9 +484,9 @@ test('restarts and repeated migrations never change existing records', async () 
 
   const result = await runMigrations(pool);
   assert.deepEqual(result.applied, []);
-  assert.deepEqual(result.skipped, ['001', '002', '003']);
+  assert.deepEqual(result.skipped, ['001', '002', '003','004']);
   const versions = (await db.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version);
-  assert.deepEqual(versions, ['001', '002', '003']);
+  assert.deepEqual(versions, ['001', '002', '003','004']);
   // A migration that was edited after being applied is detected.
   await db.query("UPDATE schema_migrations SET checksum='tampered' WHERE version='002'");
   await assert.rejects(runMigrations(pool), /checksum/i);
@@ -498,4 +502,103 @@ test('reminder sweeps never create duplicate notifications, even when run concur
   await runReminderSweep(pool);
   const count = Number((await db.query<{ count: number }>("SELECT COUNT(*)::int count FROM notifications WHERE notification_type='FOLLOWUP'")).rows[0].count);
   assert.equal(count, 1);
+});
+
+test('licences: finite seat cap, concurrent allocation, release, reassignment and privileged account protection',async()=>{
+  await freshDatabase();
+  const sa=await admin();
+  const limit=async(role:string,n:number)=>sa.patch('/api/licences/'+role).send({limit:n});
+  assert.equal((await limit('EMPLOYEE',1)).status,200);
+  const create=(name:string)=>sa.post('/api/staff').send({name,email:name+'@example.com',role:'EMPLOYEE',password:PASSWORD});
+  const results=await Promise.all([create('EmployeeOne'),create('EmployeeTwo')]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+  const first=results.find(r=>r.status===201)!.body.staff;
+  assert.equal((await limit('EMPLOYEE',0)).status,409);
+  assert.equal((await sa.post('/api/staff/'+first.id+'/deactivate')).status,200);
+  const next=await create('EmployeeThree');assert.equal(next.status,201);
+  assert.equal((await sa.post('/api/staff/'+first.id+'/activate')).status,409);
+  assert.equal((await limit('RECEPTIONIST',1)).status,200);
+  assert.equal((await sa.patch('/api/staff/'+next.body.staff.id).send({role:'RECEPTIONIST'})).status,200);
+  assert.equal((await sa.post('/api/staff/'+first.id+'/activate')).status,200);
+  const snapshot=(await sa.get('/api/licences')).body;
+  assert.equal(snapshot.limits.find((r:any)=>r.role==='EMPLOYEE').allocated,1);
+  assert.ok(snapshot.history.some((r:any)=>r.action==='RELEASED'&&r.user_id===next.body.staff.id));
+  await addUser('Admin','newadmin@example.com','ADMIN');
+  const a=await signIn('newadmin@example.com');
+  assert.equal((await a.patch('/api/licences/EMPLOYEE').send({limit:99})).status,403);
+  const superId=(await sa.get('/api/auth/me')).body.user.id;
+  assert.equal((await a.post('/api/staff/'+superId+'/reset-password').send({password:PASSWORD})).status,404);
+  assert.equal((await a.post('/api/staff').send({name:'Escalate',email:'escalate@example.com',role:'SUPER_ADMIN',password:PASSWORD})).status,403);
+});
+
+test('employee and receptionist boundaries; salesperson booking approval is atomic',async()=>{
+  await freshDatabase();const sa=await admin();
+  const seller=await addUser('Seller','seller@example.com','SALESPERSON');
+  const reception=await addUser('Reception','reception@example.com','RECEPTIONIST');
+  await addUser('Employee','employee@example.com','EMPLOYEE');
+  const e=await signIn('employee@example.com'),r=await signIn('reception@example.com'),s=await signIn('seller@example.com');
+  for(const agent of [e,r])for(const path of ['/api/leads','/api/inventory/plots','/api/analytics','/api/dashboard','/api/settings'])assert.equal((await agent.get(path)).status,403,path);
+  const captured=await r.post('/api/leads/batch').send({leads:[lead('9871100001'),lead('9871100002')]});
+  assert.equal(captured.status,201,JSON.stringify(captured.body));assert.equal(captured.body.leads[0].assigned_to,seller);
+  assert.equal(captured.body.leads[0].created_by,reception);
+  assert.equal((await r.get('/api/reception/enquiries')).body.enquiries.length,2);
+  assert.equal((await r.get('/api/leads/'+captured.body.leads[0].id)).status,403);
+  const update=await e.post('/api/work-updates').send({remark:'Daily work finished',progress:100});
+  assert.equal(update.status,201);assert.equal((await r.get('/api/work-updates')).body.updates.length,0);
+  assert.equal((await sa.get('/api/work-updates')).body.updates.length,1);
+  const l=captured.body.leads[0];await db.query("UPDATE leads SET workflow_status='WON' WHERE id=$1",[l.id]);
+  const p=(await sa.post('/api/inventory/projects').send({name:'Approval project'})).body.project;
+  const plot=(await sa.post('/api/inventory/plots').send({projectId:p.id,plotNumber:'A-1',area:100,basePrice:500000})).body.plot;
+  const body={leadId:l.id,quotedPrice:500000,tokenAmount:0,bookingDate:'2026-12-10',steps:[{key:'TOKEN',label:'Token'}]};
+  assert.equal((await s.post('/api/inventory/plots/'+plot.id+'/bookings').send(body)).status,403);
+  const req=await s.post('/api/inventory/plots/'+plot.id+'/booking-requests').send(body);assert.equal(req.status,201,JSON.stringify(req.body));
+  const id=req.body.request.id;
+  assert.equal((await db.query('SELECT * FROM plot_bookings')).rowCount,0);
+  assert.equal((await s.post('/api/inventory/booking-requests/'+id+'/decision').send({approve:true,reason:'Self approval'})).status,403);
+  const approved=await sa.post('/api/inventory/booking-requests/'+id+'/decision').send({approve:true,reason:'Reviewed'});assert.equal(approved.status,200,JSON.stringify(approved.body));
+  assert.equal(approved.body.request.status,'APPROVED');
+  assert.equal((await db.query('SELECT * FROM plot_bookings')).rowCount,1);
+  assert.equal((await sa.post('/api/inventory/booking-requests/'+id+'/decision').send({approve:true,reason:'Duplicate'})).status,409);
+});
+
+test('licence transfer moves exactly one active seat and invalidates former holder session',async()=>{
+ await freshDatabase();const sa=await admin();
+ assert.equal((await sa.patch('/api/licences/EMPLOYEE').send({limit:1})).status,200);
+ const from=await addUser('Former','former@example.com','EMPLOYEE');
+ const former=await signIn('former@example.com');
+ const to=(await db.query("INSERT INTO users(name,email,password_hash,role,active) VALUES('New holder','newholder@example.com',$1,'EMPLOYEE',FALSE) RETURNING id",[bcrypt.hashSync(PASSWORD,4)])).rows[0].id;
+ const transferred=await sa.post('/api/licences/transfer').send({fromId:from,toId:to});
+ assert.equal(transferred.status,200,JSON.stringify(transferred.body));
+ assert.equal((await former.get('/api/auth/me')).status,401);
+ await signIn('newholder@example.com');
+ const limits=(await sa.get('/api/licences')).body.limits;
+ assert.equal(limits.find((r:any)=>r.role==='EMPLOYEE').allocated,1);
+});
+
+test('legacy migration refuses ambiguous mapping and preserves existing staff and lead ownership',async()=>{
+ process.env.NODE_ENV='test';
+ await pool.query('DROP SCHEMA IF EXISTS public CASCADE');await pool.query('CREATE SCHEMA public');
+ const {migrations,migrationChecksum}=await import('./migrations/index.js');
+ await pool.query('CREATE TABLE schema_migrations(version VARCHAR(20) PRIMARY KEY,name VARCHAR(120) NOT NULL,checksum CHAR(64) NOT NULL,applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,execution_ms INTEGER NOT NULL DEFAULT 0)');
+ for(const m of migrations.slice(0,3)){
+   for(const sql of m.statements)await pool.query(sql);
+   await pool.query('INSERT INTO schema_migrations(version,name,checksum) VALUES($1,$2,$3)',[m.version,m.name,migrationChecksum(m)]);
+ }
+ const a=(await db.query("INSERT INTO users(name,email,password_hash,role) VALUES('Old Admin','old@example.com','hash','ADMIN') RETURNING id")).rows[0].id;
+ const g=(await db.query("INSERT INTO users(name,email,password_hash,role) VALUES('Old GRE','oldgre@example.com','hash','GRE_EXECUTIVE') RETURNING id")).rows[0].id;
+ const l=(await db.query("INSERT INTO leads(enquiry_date,enquiry_time,name,contact,reference_name,lead_type,created_by,assigned_to) VALUES(CURRENT_DATE,CURRENT_TIME,'Legacy customer','9998887776','Legacy','WARM',$1,$2) RETURNING id",[a,g])).rows[0].id;
+ const oldGre=process.env.LEGACY_GRE_ROLE,oldAdmin=process.env.LEGACY_ADMIN_MAPPING;
+ try{
+   delete process.env.LEGACY_GRE_ROLE;delete process.env.LEGACY_ADMIN_MAPPING;
+   await assert.rejects(runMigrations(pool),/explicit LEGACY_GRE_ROLE/);
+   process.env.LEGACY_GRE_ROLE='SALESPERSON';process.env.LEGACY_ADMIN_MAPPING='ALL';
+   await runMigrations(pool);
+   assert.equal((await db.query('SELECT role FROM users WHERE id=$1',[a])).rows[0].role,'SUPER_ADMIN');
+   assert.equal((await db.query('SELECT role FROM users WHERE id=$1',[g])).rows[0].role,'SALESPERSON');
+   assert.equal((await db.query('SELECT assigned_to FROM leads WHERE id=$1',[l])).rows[0].assigned_to,g);
+   assert.equal((await db.query('SELECT old_role FROM licence_migration_history WHERE user_id=$1',[g])).rows[0].old_role,'GRE_EXECUTIVE');
+ }finally{
+   if(oldGre===undefined)delete process.env.LEGACY_GRE_ROLE;else process.env.LEGACY_GRE_ROLE=oldGre;
+   if(oldAdmin===undefined)delete process.env.LEGACY_ADMIN_MAPPING;else process.env.LEGACY_ADMIN_MAPPING=oldAdmin;
+ }
 });

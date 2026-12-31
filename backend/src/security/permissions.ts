@@ -11,17 +11,18 @@
  *  - projects / plots / bookings: a non-administrator with project access
  *    rows is limited to those projects (see scope.ts).
  */
-export const ROLES = ['ADMIN', 'MANAGER', 'GRE_EXECUTIVE', 'SALES_EXECUTIVE'] as const;
+export const ROLES = ['SUPER_ADMIN','ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON'] as const;
 export type Role = (typeof ROLES)[number];
-
-export const ROLE_LABELS: Record<Role, string> = {
-  ADMIN: 'Administrator',
-  MANAGER: 'Manager',
-  GRE_EXECUTIVE: 'GRE Executive',
-  SALES_EXECUTIVE: 'Sales Executive'
-};
+export const ROLE_LABELS: Record<Role,string> = {SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'};
 
 export const PERMISSIONS = {
+  'licences.manage': 'Manage licence limits',
+  'licences.view': 'View licence availability',
+  'work.manage': 'Submit and view personal work updates',
+  'work.review': 'Review employee work updates',
+  'reception.view': 'View own captured enquiries',
+  'bookings.request': 'Request booking approval',
+  'bookings.approve': 'Approve or reject booking requests',
   'dashboard.view': 'View dashboard and own analytics',
   'leads.view': 'View leads (own leads unless leads.view_all)',
   'leads.view_all': 'View and work every lead in the workspace',
@@ -62,22 +63,16 @@ export const PERMISSIONS = {
 export type Permission = keyof typeof PERMISSIONS;
 
 const ALL = Object.keys(PERMISSIONS) as Permission[];
-const EXECUTIVE_BASE: Permission[] = [
-  'dashboard.view', 'leads.view', 'leads.create', 'leads.edit', 'followups.manage', 'calendar.manage',
-  'partners.directory', 'inventory.view', 'settings.view'
-];
-
+const COMMON: Permission[] = ['calendar.manage','work.manage'];
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
-  ADMIN: new Set(ALL),
-  MANAGER: new Set(ALL.filter(permission => !['integrations.manage', 'staff.manage', 'audit.view'].includes(permission))),
-  GRE_EXECUTIVE: new Set(EXECUTIVE_BASE),
-  SALES_EXECUTIVE: new Set([
-    ...EXECUTIVE_BASE, 'inventory.hold', 'bookings.view', 'bookings.create', 'bookings.steps', 'payments.record', 'booking_documents.manage'
-  ])
+  SUPER_ADMIN: new Set(ALL),
+  ADMIN: new Set(ALL.filter(p=>!['licences.manage','integrations.manage','audit.view'].includes(p))),
+  EMPLOYEE: new Set(COMMON),
+  RECEPTIONIST: new Set([...COMMON,'leads.create','reception.view']),
+  SALESPERSON: new Set([...COMMON,'leads.view','leads.create','leads.edit','followups.manage','partners.directory','inventory.view','inventory.hold','bookings.request','settings.view'])
 };
-
 export const isRole = (value: unknown): value is Role => typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 export const can = (role: string | undefined, permission: Permission) => isRole(role) && ROLE_PERMISSIONS[role].has(permission);
 export const permissionsFor = (role: string | undefined): Permission[] => (isRole(role) ? [...ROLE_PERMISSIONS[role]] : []);
 /** Administrators and managers work across the whole workspace. */
-export const isManager = (role?: string) => role === 'ADMIN' || role === 'MANAGER';
+export const isManager = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN';

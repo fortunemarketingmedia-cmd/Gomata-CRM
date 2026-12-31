@@ -158,3 +158,26 @@ Use Node.js 24 LTS in production. The full check (lint, typecheck, tests, build)
 1. `npm install --save-exact zod@4 --workspace backend`
 2. Update schemas flagged by `npm run typecheck`, and the error formatting in `backend/src/http.ts`.
 3. Run `npm run check` and the manual test checklist.
+
+## Staff licences (migration 004)
+
+Five internal roles: Super Admin, Admin, Employee, Receptionist, Salesperson.
+Channel partners and anonymous public QR submissions do not consume seats.
+Active accounts consume one seat in their role. Deactivation releases the seat;
+reactivation and role changes require available capacity. Super Admin manages
+limits in the Licences module. Existing active usage is the initial limit for
+each category (minimum one Super Admin); new categories start at zero.
+No automatic billing or subscription is included.
+
+Before upgrading a populated database, review existing Administrator and GRE
+accounts and explicitly set these environment variables for the migration:
+
+- `LEGACY_ADMIN_MAPPING=ALL` maps every former Administrator to Super Admin;
+  `OLDEST` maps only the oldest active Administrator and maps others to Admin.
+- `LEGACY_GRE_ROLE=SALESPERSON` retains sales-lead access for GRE accounts;
+  `RECEPTIONIST` restricts them to enquiry intake. Review existing assignments
+  before selecting this option. Existing user IDs and business records remain.
+
+The migration refuses to proceed without these choices, retains original role
+mapping history and revokes existing staff sessions. Back up and verify the
+database before deployment. No production migration is run by the test suite.

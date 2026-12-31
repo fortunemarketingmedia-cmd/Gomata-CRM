@@ -8,6 +8,7 @@ import { policyMiddleware } from './security/policy.js';
 import { registerInsightRoutes } from './insights.js';
 import { registerPipelineStageRoutes } from './pipeline.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerLicenceRoutes } from './routes/licences.js';
 import { registerStaffRoutes } from './routes/staff.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerPartnerPortalRoutes } from './routes/partner-portal.js';
@@ -51,6 +52,7 @@ export function createApp(db: Db) {
   registerAuthRoutes(app, db, limiters);
   registerPartnerPortalRoutes(app, db);
   registerStaffRoutes(app, db);
+  registerLicenceRoutes(app,db);
   registerLeadRoutes(app, db);
   registerActivityRoutes(app, db);
   registerGrowthRoutes(app, db);

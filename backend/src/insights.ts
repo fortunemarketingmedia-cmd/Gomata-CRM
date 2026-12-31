@@ -13,7 +13,7 @@ type Period = keyof typeof PERIODS | 'all';
 
 const asyncRoute = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => void fn(req, res, next).catch(next);
-const isManager = (role?: string) => role === 'ADMIN' || role === 'MANAGER';
+const isManager = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN';
 
 function ranges(period: Period) {
   const now = new Date();

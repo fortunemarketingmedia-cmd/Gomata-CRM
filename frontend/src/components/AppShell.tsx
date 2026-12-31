@@ -28,11 +28,11 @@ import { api } from '../lib/api';
 import { useToast } from './Toast';
 
 const navGroups = [
-  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard, null], ['Analytics', '/analytics', BarChart3, null]] },
+  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard, null], ['Analytics', '/analytics', BarChart3, 'dashboard.view'], ['Work updates','/work-updates',CalendarClock,'work.manage'], ['Reception','/reception',ContactRound,'reception.view'], ['Licences','/licences',Settings,'licences.view'], ['Booking requests','/booking-requests',Building2,'bookings.request']] },
   { label: 'Sales', items: [
-    ['Leads', '/gre', ContactRound, null],
-    ['Pipeline', '/sales-pipeline', Columns3, null],
-    ['Follow-ups', '/follow-ups', CalendarClock, null],
+    ['Leads', '/gre', ContactRound, 'leads.view'],
+    ['Pipeline', '/sales-pipeline', Columns3, 'leads.view'],
+    ['Follow-ups', '/follow-ups', CalendarClock, 'followups.manage'],
     ['Calendar', '/calendar', CalendarDays, null]
   ] },
   { label: 'Growth', items: [
@@ -40,8 +40,8 @@ const navGroups = [
     ['Channel Partners', '/channel-partners', UsersRound, 'partners.view']
   ] },
   { label: 'Operations', items: [
-    ['Site Visits', '/site-visits', MapPin, null],
-    ['Inventory', '/inventory', Building2, null]
+    ['Site Visits', '/site-visits', MapPin, 'followups.manage'],
+    ['Inventory', '/inventory', Building2, 'inventory.view']
   ] }
 ] as const;
 
@@ -112,10 +112,7 @@ export function AppShell() {
 
   const role =
     ({
-      ADMIN: 'Administrator',
-      MANAGER: 'Manager',
-      GRE_EXECUTIVE: 'GRE Executive',
-      SALES_EXECUTIVE: 'Sales Executive'
+      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[user?.role || ''] || 'CRM User';
 
   return (
@@ -198,11 +195,11 @@ export function AppShell() {
             <p>{(titles[location.pathname] || (location.pathname.startsWith('/gre/') ? ['', 'Customer details, journey and activity'] : ['', 'Gomata Vision CRM']))[1]}</p>
           </div>
           <div className="top-actions">
-            <form className="global-search" onSubmit={event=>{event.preventDefault();const value=globalSearch.trim();if(value)navigate(`/gre?search=${encodeURIComponent(value)}`)}}>
+            {can('leads.view')&&<form className="global-search" onSubmit={event=>{event.preventDefault();const value=globalSearch.trim();if(value)navigate(`/gre?search=${encodeURIComponent(value)}`)}}>
               <Search />
               <input ref={globalSearchRef} aria-label="Search leads" placeholder="Search here…" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/>
               <kbd>⌘K</kbd>
-            </form>
+            </form>}
             <div className="icon-group">
               <button aria-label="Open calendar" title="Calendar" onClick={() => navigate('/calendar')}><CalendarDays /></button>
               <button className="bell" aria-label="Notifications" title="Notifications" onClick={() => navigate('/notifications')}>

@@ -23,6 +23,8 @@ const testDatabaseUrl = (() => {
   url.pathname = '/gomata_crm_test';
   return url.toString();
 })();
+const isolatedTestUrl=new URL(testDatabaseUrl);
+if(!['127.0.0.1','localhost','::1'].includes(isolatedTestUrl.hostname)||isolatedTestUrl.pathname!=='/gomata_crm_test')throw new Error('Refusing destructive test setup outside local gomata_crm_test');
 const pool = new pg.Pool({ connectionString: testDatabaseUrl, max: 12 });
 after(async () => { setHttpClient(null); await pool.end(); });
 
@@ -34,6 +36,7 @@ async function setup() {
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
   await migrate(pool);
+  await pool.query("UPDATE licence_limits SET seat_limit=100");
   const app = createApp(pool);
   const agent = request.agent(app);
   const res = await agent.post('/api/auth/login').send({ email: 'admin@gomatavision.com', password: 'Gomata@123' });
@@ -74,7 +77,7 @@ test('partial updates never apply schema defaults (Zod 4 regression)', () => {
 
 test('leads: archive with reason, restore, repeat enquiry restores archived contact, reassignment moves reminders', async () => {
   const { db, app, agent } = await setup();
-  const exec = await staff(db, app, 'SALES_EXECUTIVE', 'exec@gomatavision.com');
+  const exec = await staff(db, app, 'SALESPERSON', 'exec@gomatavision.com');
   const created = (await agent.post('/api/leads').send(lead('9822200001'))).body.lead;
   assert.equal((await agent.post(`/api/leads/${created.id}/pipeline-transition`).send({ toStage: 'CONTACTED', remark: 'Answered', contactOutcome: 'INTERESTED' })).status, 200);
   const followup = await agent.post(`/api/leads/${created.id}/followups`).send({ scheduledAt: new Date(Date.now() + 3 * 3600000).toISOString(), remark: 'Call back' });
@@ -112,9 +115,9 @@ test('leads: pagination, server CSV export is formula-safe, bulk assignment resp
   const { db, app, agent } = await setup();
   const project = (await agent.post('/api/inventory/projects').send({ name: 'Green Acres', location: 'Pune' })).body.project;
   const elsewhere = (await agent.post('/api/inventory/projects').send({ name: 'Hill Top', location: 'Nashik' })).body.project;
-  const inside = await staff(db, app, 'SALES_EXECUTIVE', 'inside@gomatavision.com', [project.id]);
+  const inside = await staff(db, app, 'SALESPERSON', 'inside@gomatavision.com', [project.id]);
   // Staff with no project rows may work on every project (Phase 1 rule), so this one is limited to another project.
-  const outside = await staff(db, app, 'SALES_EXECUTIVE', 'outside@gomatavision.com', [elsewhere.id]);
+  const outside = await staff(db, app, 'SALESPERSON', 'outside@gomatavision.com', [elsewhere.id]);
   const ids: number[] = [];
   for (let i = 0; i < 5; i++) ids.push((await agent.post('/api/leads').send(lead(`98333000${i}0`, { name: i === 0 ? '=HYPERLINK("x")' : `Lead ${i}`, projectName: 'Green Acres' }))).body.lead.id);
   const page = await agent.get('/api/leads?page=2&pageSize=2');
@@ -136,10 +139,10 @@ test('leads: pagination, server CSV export is formula-safe, bulk assignment resp
 test('auto-assignment skips unavailable staff and staff without project access', async () => {
   const { db, app, agent } = await setup();
   const project = (await agent.post('/api/inventory/projects').send({ name: 'River View', location: 'Pune' })).body.project;
-  const away = await staff(db, app, 'SALES_EXECUTIVE', 'away@gomatavision.com', [project.id]);
-  const ready = await staff(db, app, 'SALES_EXECUTIVE', 'ready@gomatavision.com', [project.id]);
+  const away = await staff(db, app, 'SALESPERSON', 'away@gomatavision.com', [project.id]);
+  const ready = await staff(db, app, 'SALESPERSON', 'ready@gomatavision.com', [project.id]);
   const elsewhere = (await agent.post('/api/inventory/projects').send({ name: 'Hill Top', location: 'Nashik' })).body.project;
-  await staff(db, app, 'SALES_EXECUTIVE', 'noaccess@gomatavision.com', [elsewhere.id]);
+  await staff(db, app, 'SALESPERSON', 'noaccess@gomatavision.com', [elsewhere.id]);
   assert.equal((await agent.patch(`/api/staff/${away.id}`).send({ acceptingLeads: false })).status, 200);
   for (let i = 0; i < 3; i++) {
     const created = await agent.post('/api/leads').send(lead(`98444000${i}1`, { projectName: 'River View', autoAssign: true }));

@@ -5,7 +5,7 @@ import { api, fmtDateTime } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from './Toast';
 
-type Role = 'ADMIN' | 'MANAGER' | 'GRE_EXECUTIVE' | 'SALES_EXECUTIVE';
+type Role = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
 type Staff = {
   id: number; name: string; email: string; phone: string; role: Role; role_label: string; active: boolean;
   last_login_at: string | null; locked_until: string | null; project_ids: number[]; open_leads: number; active_sessions: number; accepting_leads?: boolean;
@@ -45,7 +45,7 @@ function LinkDialog({ notice, onClose }: { notice: LinkNotice; onClose: () => vo
 function StaffDialog({ staff, roles, projects, onClose, onSaved }: { staff: Staff | null; roles: { value: Role; label: string }[]; projects: Project[]; onClose: () => void; onSaved: (notice?: LinkNotice) => void }) {
   const { user } = useAuth();
   const toast = useToast();
-  const [form, setForm] = useState({ name: staff?.name || '', email: staff?.email || '', phone: staff?.phone || '', role: (staff?.role || 'SALES_EXECUTIVE') as Role, password: '', projectIds: staff?.project_ids || [] });
+  const [form, setForm] = useState({ name: staff?.name || '', email: staff?.email || '', phone: staff?.phone || '', role: (staff?.role || 'SALESPERSON') as Role, password: '', projectIds: staff?.project_ids || [] });
   const [busy, setBusy] = useState(false);
   const self = staff?.id === user?.id;
   const toggleProject = (id: number) => setForm(current => ({ ...current, projectIds: current.projectIds.includes(id) ? current.projectIds.filter(item => item !== id) : [...current.projectIds, id] }));
@@ -72,7 +72,7 @@ function StaffDialog({ staff, roles, projects, onClose, onSaved }: { staff: Staf
         <label>Role *<select value={form.role} disabled={self} onChange={event => setForm({ ...form, role: event.target.value as Role })}>{roles.map(role => <option key={role.value} value={role.value}>{role.label}</option>)}</select>{self && <small>You cannot change your own role.</small>}</label>
         {!staff && <label>Initial password<input type="password" autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder="Leave blank to send a set-up link" /><small>At least 10 characters with letters and numbers.</small></label>}
       </div>
-      {form.role !== 'ADMIN' && projects.length > 0 && <fieldset><legend>Project access</legend><small>No selection means access to every project.</small><div className="step-selector">{projects.map(project => <label key={project.id} className={form.projectIds.includes(project.id) ? 'selected' : ''}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><ShieldCheck /><span>{project.name}</span></label>)}</div></fieldset>}
+      {!['SUPER_ADMIN','ADMIN'].includes(form.role) && projects.length > 0 && <fieldset><legend>Project access</legend><small>No selection means access to every project.</small><div className="step-selector">{projects.map(project => <label key={project.id} className={form.projectIds.includes(project.id) ? 'selected' : ''}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><ShieldCheck /><span>{project.name}</span></label>)}</div></fieldset>}
       {staff && <p className="muted">Changing the role, project access or email signs this person out of every device.</p>}
       <div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button type="button" className="primary" disabled={busy || form.name.trim().length < 2 || !form.email} onClick={() => void save()}>{busy ? 'Saving…' : staff ? 'Save changes' : 'Create account'}</button></div>
     </Dialog>
@@ -130,7 +130,7 @@ export function StaffPanel() {
           return <tr key={member.id}>
             <td><strong>{member.name}{member.id === user?.id ? ' (you)' : ''}</strong><small>{member.email}</small></td>
             <td>{member.role_label}<small>{member.open_leads} open lead{member.open_leads === 1 ? '' : 's'}{member.accepting_leads === false ? ' · not taking new leads' : ''}</small></td>
-            <td>{member.role === 'ADMIN' || !member.project_ids.length ? <span className="muted">All projects</span> : member.project_ids.map(id => projectName.get(id) || `#${id}`).join(', ')}</td>
+            <td>{['SUPER_ADMIN','ADMIN'].includes(member.role) || !member.project_ids.length ? <span className="muted">All projects</span> : member.project_ids.map(id => projectName.get(id) || `#${id}`).join(', ')}</td>
             <td><b className={`inventory-status ${member.active ? (locked ? 'blocked' : 'active') : 'cancelled'}`}>{member.active ? (locked ? 'Locked' : 'Active') : 'Deactivated'}</b><small>{member.active_sessions} active session{member.active_sessions === 1 ? '' : 's'}</small></td>
             <td>{member.last_login_at ? fmtDateTime(member.last_login_at) : <span className="muted">Never</span>}</td>
             {manage && <td><div className="row-actions">
