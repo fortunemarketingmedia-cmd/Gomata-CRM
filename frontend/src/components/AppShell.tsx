@@ -56,6 +56,10 @@ const titles: Record<string, [string, string]> = {
   '/channel-partners': ['Channel Partners', 'Partner accounts, KYC and payouts'],
   '/inventory': ['Inventory', 'Projects, units, holds and bookings'],
   '/analytics': ['Analytics', 'Sales, operations and inventory reporting'],
+  '/work-updates': ['Work Updates', 'Daily updates and task progress'],
+  '/reception': ['Reception', 'Customer enquiries and their assignment'],
+  '/licences': ['Licences', 'Staff seats and allocations'],
+  '/booking-requests': ['Booking Requests', 'Property booking approvals'],
   '/notifications': ['Notifications', 'Reminders and alerts for your account'],
   '/settings': ['Settings', 'Workspace, workflow and account preferences']
 };

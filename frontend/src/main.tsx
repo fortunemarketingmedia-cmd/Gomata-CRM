@@ -11,6 +11,8 @@ import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles.css';
+import './ui-fixes.css';
+import './responsive.css';
 import {PersonalDashboard,ReceptionPage,WorkUpdatesPage,LicencesPage,BookingRequestsPage} from './pages/StaffWorkspacePage';
 
 // Each page is its own chunk, so the first load only fetches the shell and the page being opened.

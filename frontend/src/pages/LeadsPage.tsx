@@ -13,7 +13,7 @@ import { useToast } from '../components/Toast';
 type Filters={search:string;type:string;workflow:string;source:string;channelPartnerId:string;assignedTo:string;followup:string;dateFrom:string;dateTo:string;sort:string};
 const defaults:Filters={search:'',type:'',workflow:'',source:'',channelPartnerId:'',assignedTo:'',followup:'',dateFrom:'',dateTo:'',sort:'newest'};
 const sourceName=(value:string)=>({WALK_IN:'Walk-in',WEBSITE:'Website',CALLING:'Calling',CHANNEL_PARTNER:'Channel Partner',OTHER:'Others'} as Record<string,string>)[value]||value;
-const workflowLabels={NEW:'New Lead',CONTACTED:'Contacted',FOLLOW_UP:'Follow-up',SITE_VISIT:'Site Visit',OFFICE_VISIT:'Office Visit',WON:'Closed Won',LOST:'Closed Lost'} as const;
+const workflowLabels={NEW:'New Lead',CONTACTED:'Contacted',QUALIFIED:'Qualified',SITE_VISIT_COMPLETED:'Visit Completed',NEGOTIATION:'Negotiation',BOOKING_PENDING:'Booking Pending',FOLLOW_UP:'Follow-up',SITE_VISIT:'Site Visit',OFFICE_VISIT:'Office Visit',WON:'Closed Won',LOST:'Closed Lost'} as const;
 const workflowName=(value:string)=>(workflowLabels as Record<string,string>)[value]||value;
 
 export function LeadsPage(){
