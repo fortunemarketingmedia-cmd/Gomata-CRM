@@ -1,0 +1,101 @@
+/* ==========================================================================
+   VISUAL FIXES FOR EVERY SCREEN SIZE
+   Loaded after styles.css and before responsive.css. Appearance only.
+   ========================================================================== */
+
+/* ---------- Page panel ---------- */
+/* width:100% plus side margins pushed the panel past the right edge */
+.page { width: auto; min-width: 0; align-self: stretch; }
+.page-heading { flex-wrap: wrap; }
+.page-heading > div:first-child { flex: 1 1 280px; min-width: 0; }
+.page-actions { flex-wrap: wrap; }
+
+/* The unread count sits on the corner of the bell instead of covering it */
+.icon-group .bell i { top: 5px; right: 6px; min-width: 14px; height: 14px; padding: 0 2px; line-height: 14px; }
+
+/* Leftover padding hid the arrow beside the signed-in user */
+.user-chip > svg { padding: 0; background: none; }
+
+/* ---------- Dashboard: Overview Analytics ---------- */
+/* The selected month's figures are a light strip above the bars. It shows the
+   same names and colours as the old legend, so nothing covers the chart. */
+.overview-card .legend-inline { display: none; }
+.overview-chart { height: 420px; padding-top: 96px; }
+.y-axis span, .y-axis span:last-child { height: 0; line-height: 0; transform: none; }
+.plot .gridline:nth-child(1) { transform: translateY(34px); }
+.plot .gridline:nth-child(2) { transform: translateY(25.5px); }
+.plot .gridline:nth-child(3) { transform: translateY(17px); }
+.plot .gridline:nth-child(4) { transform: translateY(8.5px); }
+.bar-col { position: static; cursor: pointer; }
+.bar-col > small { position: static; height: 30px; margin-bottom: -30px; line-height: 34px; }
+.bar-stack { position: relative; z-index: 1; }
+.chart-tooltip, .chart-tooltip.left {
+  left: -52px; right: 0; bottom: calc(100% + 20px); transform: none;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  min-width: 0; padding: 12px 16px;
+  border: 1px solid var(--border-color); border-radius: 12px;
+  background: #fafafa; color: var(--text-primary); box-shadow: none;
+}
+.chart-tooltip > div { min-width: 0; }
+.chart-tooltip strong { color: var(--text-primary); font-size: 16px; }
+.chart-tooltip small { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; }
+
+/* ---------- Dashboard: other cards ---------- */
+.overdue-banner > span { flex: 1; min-width: 0; }
+.projects-body { gap: 16px; }
+.ring { width: 124px; height: 124px; flex-basis: 124px; }
+.legend-list li { grid-template-columns: 4px minmax(0, 1fr) auto 32px; gap: 8px; }
+.legend-list span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 13px; line-height: 1.25; }
+.funnel-label { padding-left: 4px; }
+.funnel-label small { font-size: 9.5px; letter-spacing: -.03em; }
+.reminder-list > button > div { flex: 1; min-width: 0; }
+
+/* ---------- Metric captions ---------- */
+.inventory-kpis > .card > span { border-radius: 0; background: transparent !important; color: var(--text-muted) !important; line-height: 1.4; }
+
+/* ---------- Tabs and toolbars stay on one line ---------- */
+.tabs, .segmented { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar, .segmented::-webkit-scrollbar { display: none; }
+.tabs button, .segmented button { flex: 0 0 auto; white-space: nowrap; }
+.module-toolbar { flex-wrap: wrap; }
+.module-toolbar .inline-actions { flex: 1 1 auto; align-items: center; margin-top: 0; }
+.module-toolbar .inline-actions label { margin: 0; white-space: nowrap; }
+.module-toolbar > span { white-space: nowrap; }
+.module-toolbar .inline-actions select { max-width: 240px; }
+.pipeline-toolbar.expanded .searchbox { flex: 1 1 180px; min-width: 0; }
+.pipeline-toolbar.expanded > span { align-self: center; white-space: nowrap; }
+
+/* ---------- Leads, follow-ups, visits, pipeline ---------- */
+/* Row actions stay visible while the wide register scrolls */
+.lead-table th:last-child, .lead-table td:last-child:not(:only-child) { position: sticky; right: 0; z-index: 1; background: #fff; box-shadow: -1px 0 0 var(--border-color); }
+.lead-table th:last-child { background: #fafafa; }
+.reminder-kind { justify-self: start; width: fit-content; }
+.visit-row { grid-template-columns: 200px minmax(0, 1.2fr) minmax(0, 1fr) 190px; }
+.visit-actions { justify-content: flex-end; }
+/* Open on the first stage; snapping jumped to the last one while stages loaded */
+.pipeline-board { scroll-snap-type: none; overflow-anchor: none; }
+.tracker-header .secondary { margin-right: 10px; }
+
+/* ---------- Card spacing ---------- */
+.document-section > .card-head, .booking-layout > .card > .card-head, .lead-booking-card > .card-head, .partner-kyc-grid .card-head { padding-left: 0; padding-right: 0; }
+.card > .timeline { margin: 14px 20px 18px; }
+.page > .card > .ledger { padding: 0 20px 8px; }
+.page > .card + .card.document-section, .page > .card.document-section + .card { margin-top: 14px; }
+.card > a.primary, .card > a.secondary { margin: 16px 0 16px 16px; }
+.settings-panel + .card, .card.table-wrap + .card { margin-top: 14px; }
+.page > form.settings-panel, .page > section.settings-panel { min-height: 0; }
+.card > .card { margin: 12px 16px; padding: 12px 14px; border-radius: 12px; overflow-wrap: anywhere; }
+.card > .card > small { display: block; margin-bottom: 4px; }
+.card.table-wrap td > a { margin-left: 10px; font-weight: 600; text-decoration: underline; }
+
+/* ---------- Dialogs ---------- */
+.import-body { display: grid; gap: 14px; padding: 14px 28px 4px; }
+.import-body .import-guide > strong, .import-body .import-guide > span, .import-body .file-drop > strong, .import-body .file-drop > span { display: block; }
+.import-body .file-drop { padding: 16px; border: 1px dashed var(--border-hover); border-radius: 12px; }
+.import-body .file-drop > svg { margin-top: 10px; }
+.import-modal > .modal-actions { padding: 16px 28px 24px; }
+.modal > .visit-status-actions { margin-top: 0; padding: 16px 28px 24px; }
+
+/* ---------- Partner portal ---------- */
+/* The log-out label was white on white */
+.partner-portal-head .secondary, .partner-portal-head .secondary * { color: var(--text-primary); }
