@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -6,7 +7,6 @@ import {
   Bell,
   Settings,
   Menu,
-  CircleUserRound,
   PanelLeftClose,
   PanelLeftOpen,
   BarChart3,
@@ -16,6 +16,10 @@ import {
   ,UsersRound
   ,MapPin
   ,Search
+  ,Target
+  ,ChevronDown
+  ,HelpCircle
+  ,LogOut
 } from '../icons';
 import { Brand } from './Brand';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,39 +28,41 @@ import { api } from '../lib/api';
 import { useToast } from './Toast';
 
 const navGroups = [
-  { label: 'Overview', items: [['Dashboard', '/', LayoutDashboard]] },
+  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard, null], ['Analytics', '/analytics', BarChart3, 'dashboard.view'], ['Work updates','/work-updates',CalendarClock,'work.manage'], ['Reception','/reception',ContactRound,'reception.view'], ['Licences','/licences',Settings,'licences.view'], ['Booking requests','/booking-requests',Building2,'bookings.request']] },
   { label: 'Sales', items: [
-    ['Leads', '/gre', ContactRound],
-    ['Pipeline', '/sales-pipeline', Columns3],
-    ['Follow-ups', '/follow-ups', CalendarClock],
-    ['Calendar', '/calendar', CalendarDays]
+    ['Leads', '/gre', ContactRound, 'leads.view'],
+    ['Pipeline', '/sales-pipeline', Columns3, 'leads.view'],
+    ['Follow-ups', '/follow-ups', CalendarClock, 'followups.manage'],
+    ['Calendar', '/calendar', CalendarDays, null]
   ] },
   { label: 'Growth', items: [
-    ['Channel Partners', '/channel-partners', UsersRound]
+    ['Campaigns', '/campaigns', Target, 'campaigns.view'],
+    ['Channel Partners', '/channel-partners', UsersRound, 'partners.view']
   ] },
   { label: 'Operations', items: [
-    ['Site Visits', '/site-visits', MapPin],
-    ['Inventory', '/inventory', Building2]
-  ] },
-  { label: 'Insights', items: [['Analytics', '/analytics', BarChart3]] }
+    ['Site Visits', '/site-visits', MapPin, 'followups.manage'],
+    ['Inventory', '/inventory', Building2, 'inventory.view']
+  ] }
 ] as const;
 
-const titles: Record<string, string> = {
-  '/': 'Dashboard',
-  '/gre': 'GRE Lead Register',
-  '/sales-pipeline': 'Sales Pipeline',
-  '/follow-ups': 'Follow-ups & Visits',
-  '/calendar': 'Operations Calendar',
-  '/site-visits': 'Site Visits',
-  '/channel-partners': 'Channel Partners',
-  '/inventory': 'Real Estate Inventory',
-  '/analytics': 'Analytics',
-  '/notifications': 'Notifications',
-  '/settings': 'Settings'
+const titles: Record<string, [string, string]> = {
+  '/': ['Dashboard', 'Live overview of leads, pipeline and collections'],
+  '/gre': ['Leads', 'Every enquiry captured by your team'],
+  '/sales-pipeline': ['Sales Pipeline', 'Move leads through your configurable stages'],
+  '/follow-ups': ['Follow-ups & Visits', 'Today’s customer actions and reminders'],
+  '/calendar': ['Calendar', 'Tasks, meetings and visits in one schedule'],
+  '/campaigns': ['Campaigns', 'Marketing campaigns and their performance'],
+  '/site-visits': ['Site Visits', 'Confirmed visits, attendance and feedback'],
+  '/channel-partners': ['Channel Partners', 'Partner accounts, KYC and payouts'],
+  '/inventory': ['Inventory', 'Projects, units, holds and bookings'],
+  '/analytics': ['Analytics', 'Sales, operations and inventory reporting'],
+  '/notifications': ['Notifications', 'Reminders and alerts for your account'],
+  '/settings': ['Settings', 'Workspace, workflow and account preferences']
 };
 
 export function AppShell() {
-  const { user } = useAuth();
+  const { user, logout, can } = useAuth();
+  const [userMenu, setUserMenu] = useState(false);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem('gomata_sidebar_collapsed') === 'true'
@@ -106,16 +112,14 @@ export function AppShell() {
 
   const role =
     ({
-      ADMIN: 'Administrator',
-      MANAGER: 'Manager',
-      GRE_EXECUTIVE: 'GRE Executive',
-      SALES_EXECUTIVE: 'Sales Executive'
+      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[user?.role || ''] || 'CRM User';
 
   return (
     <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className={`${open ? 'sidebar open' : 'sidebar'} ${collapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-head">
+          <Brand /><span className="brand-name"><strong>Gomata Vision</strong></span>
           <button
             className="desktop-collapse"
             aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
@@ -125,12 +129,13 @@ export function AppShell() {
           </button>
         </div>
 
+
         <div className="sidebar-scroll">
-          {navGroups.map(group => (
+          {navGroups.filter(group => group.items.some(item => !item[3] || can(item[3]))).map(group => (
             <div className="nav-group" key={group.label}>
               <div className="module-label">{group.label}</div>
               <nav>
-                {group.items.map(([label, to, Icon]) => (
+                {group.items.filter(item => !item[3] || can(item[3])).map(([label, to, Icon]) => (
                   <NavLink title={collapsed ? label : undefined} key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}>
                     <Icon />
                     <span>{label}</span>
@@ -155,12 +160,21 @@ export function AppShell() {
             <Settings />
             <span>Settings</span>
           </NavLink>
-          <div className="user-chip">
-            <CircleUserRound />
-            <span>
-              <strong>{user?.name}</strong>
-              <small>{role}</small>
-            </span>
+          <div className="user-chip-wrap">
+            {userMenu && (
+              <div className="user-menu" role="menu">
+                <button role="menuitem" onClick={() => { setUserMenu(false); setOpen(false); navigate('/settings'); }}><Settings />Account settings</button>
+                <button role="menuitem" onClick={() => { setUserMenu(false); void logout(); }}><LogOut />Sign out</button>
+              </div>
+            )}
+            <button className="user-chip" onClick={() => setUserMenu(value => !value)} aria-expanded={userMenu} title={collapsed ? user?.name : undefined}>
+              <span className="avatar">{(user?.name || 'U').split(' ').map(part => part[0]).slice(0, 2).join('').toUpperCase()}</span>
+              <span>
+                <strong>{user?.name}</strong>
+                <small>{user?.email || role}</small>
+              </span>
+              <ChevronDown />
+            </button>
           </div>
         </div>
       </aside>
@@ -177,36 +191,29 @@ export function AppShell() {
             <Menu />
           </button>
           <div className="topbar-title">
-            <small>Gomata Vision CRM</small>
-            <h2>
-              {titles[location.pathname] ||
-                (location.pathname.startsWith('/gre/') ? 'Lead Profile' : 'GRE Suite')}
-            </h2>
+            <h1>{(titles[location.pathname] || (location.pathname.startsWith('/gre/') ? ['Lead Profile'] : location.pathname.startsWith('/inventory/') ? ['Inventory'] : ['Gomata Vision']))[0]}</h1>
+            <p>{(titles[location.pathname] || (location.pathname.startsWith('/gre/') ? ['', 'Customer details, journey and activity'] : ['', 'Gomata Vision CRM']))[1]}</p>
           </div>
           <div className="top-actions">
-            <form className="global-search" onSubmit={event=>{event.preventDefault();const value=globalSearch.trim();if(value)navigate(`/gre?search=${encodeURIComponent(value)}`)}}>
+            {can('leads.view')&&<form className="global-search" onSubmit={event=>{event.preventDefault();const value=globalSearch.trim();if(value)navigate(`/gre?search=${encodeURIComponent(value)}`)}}>
               <Search />
-              <input ref={globalSearchRef} aria-label="Search leads" placeholder="Search leads…" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/>
-              <kbd>⌘ K</kbd>
-            </form>
-            <button
-              className="bell"
-              aria-label="Notifications"
-              onClick={() => navigate('/notifications')}
-            >
-              <Bell />
-              {unread > 0 && <i>{unread}</i>}
-            </button>
-            <button className="profile-button" onClick={()=>navigate('/settings')} aria-label="Open profile and settings">
-              <CircleUserRound />
-              <span>{user?.name?.split(' ')[0] || 'Admin'}</span>
-            </button>
-            <Brand />
+              <input ref={globalSearchRef} aria-label="Search leads" placeholder="Search here…" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/>
+              <kbd>⌘K</kbd>
+            </form>}
+            <div className="icon-group">
+              <button aria-label="Open calendar" title="Calendar" onClick={() => navigate('/calendar')}><CalendarDays /></button>
+              <button className="bell" aria-label="Notifications" title="Notifications" onClick={() => navigate('/notifications')}>
+                <Bell />
+                {unread > 0 && <i>{unread}</i>}
+              </button>
+              <button aria-label="Settings" title="Settings" onClick={() => navigate('/settings')}><Settings /></button>
+              <button aria-label="Help" title="Help — press ⌘K to search leads" onClick={() => globalSearchRef.current?.focus()}><HelpCircle /></button>
+            </div>
           </div>
         </header>
 
         <main className="page">
-          <Outlet />
+          <Suspense fallback={<div className="loading">Loading…</div>}><Outlet /></Suspense>
         </main>
         <div className="powered-by">
           Powered by <strong>Fortech</strong>

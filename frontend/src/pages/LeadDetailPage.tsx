@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  CalendarCheck,
   CalendarClock,
   CalendarDays,
   CalendarPlus,
@@ -16,7 +15,6 @@ import {
   Download,
   FileSpreadsheet,
   Flame,
-  History,
   Link2,
   MapPin,
   MessageSquare,
@@ -26,11 +24,7 @@ import {
   PhoneCall,
   Save,
   ShieldAlert,
-  Sparkles,
-  ThermometerSnowflake,
-  ThermometerSun,
   Trash2,
-  UserCheck,
   UserPlus,
   UserRound,
   Upload,
@@ -41,6 +35,7 @@ import type { Activity, Followup, Lead, LeadSource, LeadType, User } from '../ty
 import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../contexts/AuthContext';
+import { usePipelineStages } from '../lib/pipeline';
 
 type Details = {
   lead: Lead;
@@ -50,7 +45,7 @@ type Details = {
   documents: Array<{id:number;document_type:string;file_name:string;mime_type:string;file_size:number;created_at:string}>;
 };
 
-const stages = [
+const defaultStages = [
   { id: 'NEW', label: 'New Lead' },
   { id: 'CONTACTED', label: 'Contacted' },
   { id: 'FOLLOW_UP', label: 'Follow-up' },
@@ -61,6 +56,8 @@ const stages = [
 
 export function LeadDetailPage() {
   const { id } = useParams();
+  const pipeline = usePipelineStages();
+  const workflowLabel = pipeline.label;
   const [data, setData] = useState<Details | null>(null);
   const [assignees, setAssignees] = useState<User[]>([]);
   const [editing, setEditing] = useState(false);
@@ -85,8 +82,9 @@ export function LeadDetailPage() {
   const nav = useNavigate();
   const [query] = useSearchParams();
   const { user } = useAuth();
-  const canManage = user?.role === 'ADMIN' || user?.role === 'MANAGER';
-  const deleteLead=async()=>{if(!data||!window.confirm(`Delete ${data.lead.name}? This removes the lead from active CRM lists.`))return;try{await api(`/leads/${data.lead.id}`,{method:'DELETE'});toast.show('Lead deleted');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
+  const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
+  const logCall=async()=>{const outcome=window.prompt('Call outcome: INTERESTED, CALL_LATER, NO_RESPONSE, SITE_VISIT_REQUESTED, NOT_INTERESTED, WRONG_NUMBER or OTHER');if(!outcome)return;const remark=window.prompt('Call notes');if(!remark)return;try{await api(`/leads/${id}/calls`,{method:'POST',body:JSON.stringify({outcome:outcome.trim().toUpperCase(),remark})});window.location.reload()}catch(e:any){toast.show(e.message,'error')}};
+  const deleteLead=async()=>{if(!data)return;const reason=window.prompt(`Archive ${data.lead.name}? The lead leaves active lists, its reminders and visits are cancelled and any unit hold is released. An administrator or manager can restore it from Archived leads.\n\nReason for archiving:`,'');if(reason===null)return;if(reason.trim().length<3){toast.show('Give a reason for archiving the lead','error');return}try{await api(`/leads/${data.lead.id}`,{method:'DELETE',body:JSON.stringify({reason:reason.trim()})});toast.show('Lead archived');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
 
   const load = () =>
     api<Details>(`/leads/${id}`)
@@ -179,7 +177,9 @@ export function LeadDetailPage() {
   };
 
   // Determine stage progression for visual journey
-  const stageOrder = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'SITE_VISIT', 'OFFICE_VISIT', 'WON'];
+  const configured = pipeline.stages.filter(stage => stage.key !== 'LOST').map(stage => ({ id: stage.key, label: stage.label }));
+  const stages = configured.length ? configured : defaultStages;
+  const stageOrder = stages.map(stage => stage.id);
   const currentStageIndex = lead.workflow_status === 'LOST' ? -1 : stageOrder.indexOf(lead.workflow_status);
 
   return (
@@ -225,7 +225,7 @@ export function LeadDetailPage() {
       <section className="card lead-journey-tracker">
         <div className="tracker-header">
           <div>
-            <span className="eyebrow">LEAD PROGRESSION</span>
+            <button className="secondary" onClick={()=>void logCall()}>Record call</button><span className="eyebrow">LEAD PROGRESSION</span>
             <h3>Lead Journey Lifecycle</h3>
           </div>
           {lead.workflow_status === 'LOST' && (
@@ -685,19 +685,6 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
   );
 }
 
-function workflowLabel(value: string) {
-  return (
-    ({
-      NEW: 'New Lead',
-      CONTACTED: 'Contacted',
-      FOLLOW_UP: 'Follow-up',
-      SITE_VISIT: 'Site Visit',
-      OFFICE_VISIT: 'Office Visit',
-      WON: 'Closed Won',
-      LOST: 'Closed Lost'
-    } as Record<string, string>)[value] || value
-  );
-}
 
 function sourceLabel(value: string) {
   return (
@@ -713,10 +700,7 @@ function sourceLabel(value: string) {
 function roleLabel(role: string) {
   return (
     ({
-      ADMIN: 'Administrator',
-      MANAGER: 'Manager',
-      GRE_EXECUTIVE: 'GRE Executive',
-      SALES_EXECUTIVE: 'Sales Executive'
+      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[role] || role
   );
 }

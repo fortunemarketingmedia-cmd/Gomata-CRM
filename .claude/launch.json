@@ -1,0 +1,32 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "crm-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "crm-api-preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd backend && export DATABASE_URL=\"$(node --env-file-if-exists=.env -e \"const u=new URL(process.env.DATABASE_URL);u.pathname='/gomata_crm_test';process.stdout.write(u.toString())\")\" && PORT=4011 npm run dev"
+      ],
+      "port": 4011
+    },
+    {
+      "name": "crm-web-preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "VITE_API_PROXY_TARGET=http://127.0.0.1:4011 npm run dev --workspace frontend -- --port 5183"
+      ],
+      "port": 5183
+    }
+  ]
+}

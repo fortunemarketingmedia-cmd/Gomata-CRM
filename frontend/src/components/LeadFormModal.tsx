@@ -4,10 +4,9 @@ import { api, ApiError } from '../lib/api';
 import type { Activity, Lead, LeadSource, LeadType, User } from '../types';
 import { StatusBadge } from './StatusBadge';
 import { useToast } from './Toast';
-import { currentLeadForm } from './LeadFormFields';
 import { createLeadBatchRow, LeadBatchFields, type LeadBatchRow } from './LeadBatchFields';
 
-type Duplicate = { lead: Lead; history: Activity[] };
+type Duplicate = { lead: Lead & { assigned_name?: string | null }; history: Activity[]; restricted?: boolean };
 
 export function LeadFormModal({
   user: _user,
@@ -37,10 +36,11 @@ export function LeadFormModal({
           return;
         }
         setChecking(current => ({ ...current, [row.key]: true }));
-        void api<{ exists: boolean; lead?: Lead; history?: Activity[] }>(`/leads/check-contact/${encodeURIComponent(contact)}`)
+        void api<{ exists: boolean; restricted?: boolean; lead?: Lead; history?: Activity[] }>(`/leads/check-contact/${encodeURIComponent(contact)}`)
           .then(result => setDuplicates(current => {
             const next = { ...current };
-            if (result.lead) next[row.key] = { lead: result.lead, history: result.history || [] };
+            if(result.exists&&!result.lead){toast.show('This contact is already registered.','error');}
+            if (result.lead) next[row.key] = { lead: result.lead, history: result.history || [], restricted: result.restricted };
             else delete next[row.key];
             return next;
           }))
@@ -89,7 +89,7 @@ export function LeadFormModal({
         <LeadBatchFields rows={rows} onChange={setRows} allowBackdated={allowBackdated} afterContact={row => {
           const duplicate = duplicates[row.key];
           if (!duplicate) return checking[row.key] ? <small>Checking existing records…</small> : null;
-          return <div className="duplicate-card"><AlertTriangle/><div><strong>Existing Lead Found</strong><p>{duplicate.lead.name} · {duplicate.lead.contact}</p><StatusBadge type={duplicate.lead.lead_type}/>{duplicate.history.slice(0, 3).map(activity => <small key={activity.id}>{activity.content}</small>)}</div><button type="button" onClick={() => location.assign(`/gre/${duplicate.lead.id}`)}>View full history <ArrowRight/></button></div>;
+          return <div className="duplicate-card"><AlertTriangle/><div><strong>Existing Lead Found</strong><p>{duplicate.lead.name} · {duplicate.restricted ? row.form.contact : duplicate.lead.contact}</p><StatusBadge type={duplicate.lead.lead_type}/>{duplicate.restricted ? <small>Handled by {duplicate.lead.assigned_name || 'another executive'}</small> : duplicate.history.slice(0, 3).map(activity => <small key={activity.id}>{activity.content}</small>)}</div>{!duplicate.restricted && <button type="button" onClick={() => location.assign(`/gre/${duplicate.lead.id}`)}>View full history <ArrowRight/></button>}</div>;
         }}/>
         <div className="modal-actions"><button type="button" className="text-button" onClick={()=>{setRows([createLeadBatchRow()]);setDuplicates({})}}><RotateCcw/>Clear form</button><button type="button" className="secondary" onClick={onClose}>Cancel</button><button type="submit" className="primary" disabled={busy || Boolean(Object.keys(duplicates).length)}>{busy ? 'Saving…' : `Save ${rows.length} lead${rows.length === 1 ? '' : 's'}`}</button></div>
       </form>

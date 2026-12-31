@@ -6,3 +6,6 @@ data/
 .DS_Store
 coverage/
 node_modules.dataless-backup-20260920/
+
+# Local database backups (contain customer data)
+backups/

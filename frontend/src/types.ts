@@ -1,7 +1,9 @@
 export type LeadType = 'HOT' | 'WARM' | 'COLD';
-export type UserRole = 'ADMIN' | 'MANAGER' | 'GRE_EXECUTIVE' | 'SALES_EXECUTIVE';
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
 export type LeadSource = 'META'|'INSTAGRAM'|'FACEBOOK'|'WHATSAPP'|'WEBSITE'|'GOOGLE'|'CHANNEL_PARTNER'|'REFERRAL'|'WALK_IN'|'CALLING'|'MANUAL'|'OTHER';
-export type WorkflowStatus = 'NEW'|'CONTACTED'|'QUALIFIED'|'FOLLOW_UP'|'SITE_VISIT'|'SITE_VISIT_COMPLETED'|'OFFICE_VISIT'|'NEGOTIATION'|'BOOKING_PENDING'|'WON'|'LOST';
+export type BuiltinStage = 'NEW'|'CONTACTED'|'QUALIFIED'|'FOLLOW_UP'|'SITE_VISIT'|'SITE_VISIT_COMPLETED'|'OFFICE_VISIT'|'NEGOTIATION'|'BOOKING_PENDING'|'WON'|'LOST';
+/** Built-in keys plus custom stages managed from the Sales Pipeline (keys start with C_). */
+export type WorkflowStatus = BuiltinStage | (string & {});
 export type User = { id: number; name: string; email: string; phone: string; role: UserRole };
 export type Lead = {
   id: number;
@@ -47,7 +49,7 @@ export type Lead = {
 };
 export type Followup = {
   id: number;
-  lead_id: number;
+  lead_id: number | null;
   scheduled_at: string;
   remark: string;
   kind?: 'FOLLOW_UP' | 'SITE_VISIT' | 'OFFICE_VISIT';
@@ -57,8 +59,9 @@ export type Followup = {
   name: string;
   contact: string;
   lead_type: LeadType;
-  workflow_status: WorkflowStatus;
-  serial_no: number;
+  workflow_status?: WorkflowStatus | null;
+  serial_no?: number | null;
+  standalone?: boolean;
   assigned_name?: string;
 };
 export type Activity = {

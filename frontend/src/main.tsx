@@ -1,29 +1,37 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
+import '@fontsource/manrope/400.css';
+import '@fontsource/manrope/500.css';
+import '@fontsource/manrope/600.css';
+import '@fontsource/manrope/700.css';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './components/Toast';
 import { AppShell } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { LeadsPage } from './pages/LeadsPage';
-import { LeadDetailPage } from './pages/LeadDetailPage';
-import { FollowupsPage } from './pages/FollowupsPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SalesPipelinePage } from './pages/SalesPipelinePage';
-import { PublicLeadFormPage } from './pages/PublicLeadFormPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { PlotDetailPage } from './pages/PlotDetailPage';
-import { BookingDetailPage } from './pages/BookingDetailPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { CampaignsPage } from './pages/CampaignsPage';
-import { SiteVisitsPage } from './pages/SiteVisitsPage';
-import { ChannelPartnersPage } from './pages/ChannelPartnersPage';
-import { PartnerPortalPage } from './pages/PartnerPortalPage';
 import './styles.css';
+import {PersonalDashboard,ReceptionPage,WorkUpdatesPage,LicencesPage,BookingRequestsPage} from './pages/StaffWorkspacePage';
+
+// Each page is its own chunk, so the first load only fetches the shell and the page being opened.
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const LeadsPage = lazy(() => import('./pages/LeadsPage').then(m => ({ default: m.LeadsPage })));
+const LeadDetailPage = lazy(() => import('./pages/LeadDetailPage').then(m => ({ default: m.LeadDetailPage })));
+const FollowupsPage = lazy(() => import('./pages/FollowupsPage').then(m => ({ default: m.FollowupsPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const SalesPipelinePage = lazy(() => import('./pages/SalesPipelinePage').then(m => ({ default: m.SalesPipelinePage })));
+const PublicLeadFormPage = lazy(() => import('./pages/PublicLeadFormPage').then(m => ({ default: m.PublicLeadFormPage })));
+const CalendarPage = lazy(() => import('./pages/CalendarPage').then(m => ({ default: m.CalendarPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then(m => ({ default: m.InventoryPage })));
+const PlotDetailPage = lazy(() => import('./pages/PlotDetailPage').then(m => ({ default: m.PlotDetailPage })));
+const BookingDetailPage = lazy(() => import('./pages/BookingDetailPage').then(m => ({ default: m.BookingDetailPage })));
+const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then(m => ({ default: m.CampaignsPage })));
+const SiteVisitsPage = lazy(() => import('./pages/SiteVisitsPage').then(m => ({ default: m.SiteVisitsPage })));
+const ChannelPartnersPage = lazy(() => import('./pages/ChannelPartnersPage').then(m => ({ default: m.ChannelPartnersPage })));
+const PartnerPortalPage = lazy(() => import('./pages/PartnerPortalPage').then(m => ({ default: m.PartnerPortalPage })));
 
 function Protected() {
   const { user, loading } = useAuth();
@@ -37,6 +45,13 @@ function Protected() {
   return user ? <AppShell /> : <Navigate to="/login" replace />;
 }
 
+/** Sends staff away from a page their role cannot use; the API refuses the data regardless. */
+function RequirePermission({ permission, children }: { permission: string; children: React.ReactElement }) {
+  const { can } = useAuth();
+  return can(permission) ? children : <Navigate to="/" replace />;
+}
+
+function Home(){const {can}=useAuth();return can('dashboard.view')?<DashboardPage/>:<PersonalDashboard/>;}
 function LoginRoute() {
   const { user, loading } = useAuth();
   if (loading)
@@ -57,34 +72,39 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
-          <ErrorBoundary><Routes>
+          <ErrorBoundary><Suspense fallback={<div className="loading">Loading…</div>}><Routes>
             {/* Public routes */}
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/qr-lead" element={<PublicLeadFormPage />} />
             <Route path="/lead-capture" element={<PublicLeadFormPage />} />
             <Route path="/lead-form" element={<PublicLeadFormPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* Protected CRM routes */}
             <Route element={<Protected />}>
-              <Route index element={<DashboardPage />} />
-              <Route path="gre" element={<LeadsPage />} />
-              <Route path="gre/:id" element={<LeadDetailPage />} />
-              <Route path="sales-pipeline" element={<SalesPipelinePage />} />
-              <Route path="follow-ups" element={<FollowupsPage />} />
+              <Route index element={<Home />} />
+              <Route path="work-updates" element={<WorkUpdatesPage/>}/>
+              <Route path="reception" element={<RequirePermission permission="reception.view"><ReceptionPage/></RequirePermission>}/>
+              <Route path="licences" element={<RequirePermission permission="licences.view"><LicencesPage/></RequirePermission>}/>
+              <Route path="booking-requests" element={<RequirePermission permission="bookings.request"><BookingRequestsPage/></RequirePermission>}/>
+              <Route path="gre" element={<RequirePermission permission="leads.view"><LeadsPage /></RequirePermission>} />
+              <Route path="gre/:id" element={<RequirePermission permission="leads.view"><LeadDetailPage /></RequirePermission>} />
+              <Route path="sales-pipeline" element={<RequirePermission permission="leads.view"><SalesPipelinePage /></RequirePermission>} />
+              <Route path="follow-ups" element={<RequirePermission permission="followups.manage"><FollowupsPage /></RequirePermission>} />
               <Route path="calendar" element={<CalendarPage />} />
-              <Route path="inventory" element={<InventoryPage />} />
-              <Route path="inventory/plots/:id" element={<PlotDetailPage />} />
-              <Route path="inventory/bookings/:id" element={<BookingDetailPage />} />
-              <Route path="campaigns" element={<CampaignsPage />} />
-              <Route path="site-visits" element={<SiteVisitsPage />} />
-              <Route path="channel-partners" element={<ChannelPartnersPage />} />
-              <Route path="analytics" element={<AnalyticsPage />} />
+              <Route path="inventory" element={<RequirePermission permission="inventory.view"><InventoryPage /></RequirePermission>} />
+              <Route path="inventory/plots/:id" element={<RequirePermission permission="inventory.view"><PlotDetailPage /></RequirePermission>} />
+              <Route path="inventory/bookings/:id" element={<RequirePermission permission="bookings.view"><BookingDetailPage /></RequirePermission>} />
+              <Route path="campaigns" element={<RequirePermission permission="campaigns.view"><CampaignsPage /></RequirePermission>} />
+              <Route path="site-visits" element={<RequirePermission permission="followups.manage"><SiteVisitsPage /></RequirePermission>} />
+              <Route path="channel-partners" element={<RequirePermission permission="partners.view"><ChannelPartnersPage /></RequirePermission>} />
+              <Route path="analytics" element={<RequirePermission permission="dashboard.view"><AnalyticsPage /></RequirePermission>} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="settings" element={<SettingsPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes></ErrorBoundary>
+          </Routes></Suspense></ErrorBoundary>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>}

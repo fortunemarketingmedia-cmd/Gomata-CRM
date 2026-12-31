@@ -7,7 +7,7 @@ export function PublicLeadFormPage() {
   const [rows, setRows] = useState<LeadBatchRow[]>(() => [createLeadBatchRow(currentLeadForm('OTHER'))]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [submitted, setSubmitted] = useState<Array<{ id: number; serial_no: number; name: string }> | null>(null);
+  const [submitted, setSubmitted] = useState<Array<{ serial_no?: number; name: string }> | null>(null);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -57,10 +57,10 @@ export function PublicLeadFormPage() {
             <div className="success-icon-wrap"><CheckCircle2 className="success-icon" /></div>
             <h2>{submitted.length} lead{submitted.length === 1 ? '' : 's'} submitted!</h2>
             <p className="success-subtitle">{submitted.map(lead => lead.name).join(', ')} {submitted.length === 1 ? 'has' : 'have'} been registered with our sales desk.</p>
-            <div className="success-meta-box">
+            {submitted.some(lead => lead.serial_no) && <div className="success-meta-box">
               <span>Enquiry Reference</span>
-              <strong>{submitted.map(lead => `#${String(lead.serial_no).padStart(4, '0')}`).join(', ')}</strong>
-            </div>
+              <strong>{submitted.filter(lead => lead.serial_no).map(lead => `#${String(lead.serial_no).padStart(4, '0')}`).join(', ')}</strong>
+            </div>}
             <div className="success-details">
               <p><Sparkles /> A Gomata Vision executive will contact you shortly.</p>
             </div>
