@@ -11,9 +11,9 @@
  *  - projects / plots / bookings: a non-administrator with project access
  *    rows is limited to those projects (see scope.ts).
  */
-export const ROLES = ['SUPER_ADMIN','ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON'] as const;
+export const ROLES = ['ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON'] as const;
 export type Role = (typeof ROLES)[number];
-export const ROLE_LABELS: Record<Role,string> = {SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'};
+export const ROLE_LABELS: Record<Role,string> = {ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'};
 
 export const PERMISSIONS = {
   'licences.manage': 'Manage licence limits',
@@ -65,8 +65,7 @@ export type Permission = keyof typeof PERMISSIONS;
 const ALL = Object.keys(PERMISSIONS) as Permission[];
 const COMMON: Permission[] = ['calendar.manage','work.manage'];
 export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
-  SUPER_ADMIN: new Set(ALL),
-  ADMIN: new Set(ALL.filter(p=>!['licences.manage','integrations.manage','audit.view'].includes(p))),
+  ADMIN: new Set(ALL),
   EMPLOYEE: new Set(COMMON),
   RECEPTIONIST: new Set([...COMMON,'leads.create','reception.view']),
   SALESPERSON: new Set([...COMMON,'leads.view','leads.create','leads.edit','followups.manage','partners.directory','inventory.view','inventory.hold','bookings.request','settings.view'])
@@ -74,5 +73,5 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
 export const isRole = (value: unknown): value is Role => typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 export const can = (role: string | undefined, permission: Permission) => isRole(role) && ROLE_PERMISSIONS[role].has(permission);
 export const permissionsFor = (role: string | undefined): Permission[] => (isRole(role) ? [...ROLE_PERMISSIONS[role]] : []);
-/** Administrators and managers work across the whole workspace. */
-export const isManager = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN';
+/** Admins work across the whole workspace. */
+export const isManager = (role?: string) => role === 'ADMIN';

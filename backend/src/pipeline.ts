@@ -133,7 +133,7 @@ function positionOf(stages: PipelineStage[], key: string) {
 
 const asyncRoute = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => void fn(req, res, next).catch(next);
-const isManager = (role?: string) => role === 'SUPER_ADMIN' || role === 'ADMIN';
+const isManager = (role?: string) => role === 'ADMIN';
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Choose a valid colour');
 
 function slugKey(label: string) {

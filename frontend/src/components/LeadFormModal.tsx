@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import type { Activity, Lead, LeadSource, LeadType, User } from '../types';
 import { StatusBadge } from './StatusBadge';
 import { useToast } from './Toast';
+import { useAuth } from '../contexts/AuthContext';
 import { createLeadBatchRow, LeadBatchFields, type LeadBatchRow } from './LeadBatchFields';
 
 type Duplicate = { lead: Lead & { assigned_name?: string | null }; history: Activity[]; restricted?: boolean };
@@ -25,6 +26,7 @@ export function LeadFormModal({
   const [checking, setChecking] = useState<Record<number, boolean>>({});
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  const { can } = useAuth();
   const contacts = useMemo(() => rows.map(row => `${row.key}:${row.form.contact.replace(/[\s()-]/g, '')}`).join('|'), [rows]);
 
   useEffect(() => {
@@ -37,13 +39,14 @@ export function LeadFormModal({
         }
         setChecking(current => ({ ...current, [row.key]: true }));
         void api<{ exists: boolean; restricted?: boolean; lead?: Lead; history?: Activity[] }>(`/leads/check-contact/${encodeURIComponent(contact)}`)
-          .then(result => setDuplicates(current => {
+          .then(result => {
+            if (result.exists && !result.lead) toast.show('This contact is already registered.', 'error');
+            setDuplicates(current => {
             const next = { ...current };
-            if(result.exists&&!result.lead){toast.show('This contact is already registered.','error');}
             if (result.lead) next[row.key] = { lead: result.lead, history: result.history || [], restricted: result.restricted };
             else delete next[row.key];
             return next;
-          }))
+          }); })
           .catch(() => {})
           .finally(() => setChecking(current => ({ ...current, [row.key]: false })));
       });
@@ -52,12 +55,15 @@ export function LeadFormModal({
   }, [contacts]);
 
   useEffect(() => {
-    void api<{ settings: Record<string, string> }>('/settings').then(result => {
-      setAllowBackdated(result.settings.allow_backdated_entries !== 'false');
+    const loadDefaults = can('settings.view')
+      ? api<{ settings: Record<string, string> }>('/settings').then(result => result.settings)
+      : api<{ formDefaults: Record<string, string> }>('/reception/enquiries').then(result => result.formDefaults);
+    void loadDefaults.then(settings => {
+      setAllowBackdated(settings.allow_backdated_entries !== 'false');
       setRows(current => current.map(row => ({ ...row, form: {
         ...row.form,
-        leadType: (result.settings.default_lead_type || 'WARM') as LeadType,
-        leadSource: (result.settings.default_lead_source || 'WALK_IN') as LeadSource,
+        leadType: (settings.default_lead_type || 'WARM') as LeadType,
+        leadSource: (settings.default_lead_source || 'WALK_IN') as LeadSource,
         workflowStatus: 'NEW'
       }})));
     }).catch(() => {});

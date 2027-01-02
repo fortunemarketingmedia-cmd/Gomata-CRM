@@ -439,3 +439,46 @@ test('notifications are not duplicated for the same unread event', async () => {
   const list = (await agent.get('/api/notifications')).body;
   assert.equal(list.notifications.filter((n: any) => n.title === 'Hold expired').length, 1);
 });
+
+test('booking steps can be completed, skipped and reopened', async () => {
+  const { db, agent } = await setup();
+  const ready = await bookable(db, agent);
+  const booking = await book(agent, ready.plot.id, ready.lead.id);
+  assert.equal(booking.status, 201);
+  const step = (await db.query('SELECT id FROM booking_steps ORDER BY id LIMIT 1')).rows[0];
+  for (const status of ['COMPLETED', 'SKIPPED', 'PENDING', 'COMPLETED']) {
+    const result = await agent.patch(`/api/inventory/booking-steps/${step.id}`).send({ status, notes: '' });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.step.status, status);
+    assert.equal(Boolean(result.body.step.completed_at), status === 'COMPLETED');
+  }
+});
+
+test('the first recorded call moves a new lead to Contacted, so a follow-up can be scheduled', async () => {
+  const { db, app, agent } = await setup();
+  const seller = await staff(db, app, 'SALESPERSON', 'caller@example.com');
+  const created = (await agent.post('/api/leads').send(lead('9811100077'))).body.lead;
+  await db.query('UPDATE leads SET assigned_to=$1 WHERE id=$2', [seller.id, created.id]);
+  const followup = { scheduledAt: new Date(Date.now() + 3600_000).toISOString(), remark: 'Call again' };
+  assert.equal((await seller.agent.post(`/api/leads/${created.id}/followups`).send(followup)).status, 400);
+  assert.equal((await seller.agent.post(`/api/leads/${created.id}/calls`).send({ outcome: 'CALL_LATER', remark: 'Busy now' })).status, 201);
+  const row = (await db.query('SELECT workflow_status,contact_outcome,first_contacted_at,last_contact_at FROM leads WHERE id=$1', [created.id])).rows[0];
+  assert.equal(row.workflow_status, 'CONTACTED');
+  assert.equal(row.contact_outcome, 'CALL_LATER');
+  assert.ok(row.first_contacted_at && row.last_contact_at);
+  assert.equal((await seller.agent.post(`/api/leads/${created.id}/followups`).send(followup)).status, 201);
+  // Later calls are kept in the history and never move the lead back.
+  assert.equal((await seller.agent.post(`/api/leads/${created.id}/calls`).send({ outcome: 'INTERESTED', remark: 'Wants a visit' })).status, 201);
+  assert.equal((await db.query('SELECT workflow_status FROM leads WHERE id=$1', [created.id])).rows[0].workflow_status, 'FOLLOW_UP');
+});
+
+test('the e-mail test reaches the e-mail check, and a receptionist gets only the enquiry form defaults', async () => {
+  const { db, app, agent } = await setup();
+  const result = await agent.post('/api/integrations/email/test').send({});
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(typeof result.body.ok, 'boolean');
+  const desk = await staff(db, app, 'RECEPTIONIST', 'desk@example.com');
+  assert.equal((await desk.agent.get('/api/settings')).status, 403, 'workspace settings stay closed to reception');
+  const defaults = (await desk.agent.get('/api/reception/enquiries')).body.formDefaults;
+  assert.deepEqual(Object.keys(defaults).sort(), ['allow_backdated_entries', 'default_lead_source', 'default_lead_type']);
+});

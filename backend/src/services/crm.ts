@@ -64,7 +64,7 @@ export const directFollowupInput = followupInput.and(z.object({
 export const importRow = z.object({name:z.string().trim().min(2).max(100),address:z.string().trim().max(500).default(''),contact:z.string().trim().regex(/^\+?[0-9]{10,15}$/),referenceName:z.string().trim().max(150).default(''),leadType:leadType.optional(),leadSource:leadSource.optional(),workflowStatus:z.literal('NEW').optional(),enquiryDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),enquiryTime:z.string().regex(/^\d{2}:\d{2}$/).optional(),remark:z.string().trim().max(1000).default('')});
 export const cleanContact = (value: string) => { const digits=value.replace(/\D/g,''); if(digits.length===12&&digits.startsWith('91'))return digits.slice(2); if(digits.length===11&&digits.startsWith('0'))return digits.slice(1); return digits; };
 export function businessDay(now = new Date()) { const local = new Date(now.getTime() + 330 * 60000); const date = local.toISOString().slice(0, 10); const [y,m,d] = date.split('-').map(Number); const start = new Date(Date.UTC(y,m-1,d)-330*60000); return { date, start, end: new Date(start.getTime()+86400000) }; }
-export const roleLabel = (role:string) => ({SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'} as Record<string,string>)[role] || role;
+export const roleLabel = (role:string) => ({ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'} as Record<string,string>)[role] || role;
 /** Audit helper kept for the existing call sites; the actor comes from the request context (see services/audit.ts). */
 export async function audit(db:Db,_userId:number,action:string,entityType:string,entityId:number,metadata:unknown={}){await recordAudit(db,action,entityType,entityId,metadata);}
 
@@ -88,7 +88,7 @@ export async function selectLeadAssignee(db:Db,projectId?:number|null,_source?:s
   const executive=(await db.query<any>(`SELECT u.id FROM users u LEFT JOIN leads l ON l.assigned_to=u.id AND l.archived_at IS NULL AND l.workflow_status NOT IN ('WON','LOST')
     WHERE u.active=TRUE AND u.accepting_leads=TRUE AND u.role IN ${preferred} AND ${projectOk} GROUP BY u.id ORDER BY COUNT(l.id),MIN(u.created_at),u.id LIMIT 1`,[projectId||null])).rows[0];
   if(executive)return Number(executive.id);
-  const fallback=(await db.query<any>("SELECT id FROM users WHERE active=TRUE AND role IN ('SUPER_ADMIN','ADMIN') ORDER BY accepting_leads DESC,CASE role WHEN 'SUPER_ADMIN' THEN 1 ELSE 2 END,id LIMIT 1")).rows[0]
+  const fallback=(await db.query<any>("SELECT id FROM users WHERE active=TRUE AND role='ADMIN' ORDER BY accepting_leads DESC,id LIMIT 1")).rows[0]
     ;
   if(!fallback)throw Object.assign(new Error('No active CRM user is available for lead assignment'),{status:503});
   return Number(fallback.id);

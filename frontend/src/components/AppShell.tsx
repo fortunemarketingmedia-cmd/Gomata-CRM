@@ -12,6 +12,9 @@ import {
   BarChart3,
   Columns3
   ,CalendarDays
+  ,BadgeCheck
+  ,KeyRound
+  ,MessageSquareText
   ,Building2
   ,UsersRound
   ,MapPin
@@ -28,12 +31,18 @@ import { api } from '../lib/api';
 import { useToast } from './Toast';
 
 const navGroups = [
-  { label: 'Main menu', items: [['Dashboard', '/', LayoutDashboard, null], ['Analytics', '/analytics', BarChart3, 'dashboard.view'], ['Work updates','/work-updates',CalendarClock,'work.manage'], ['Reception','/reception',ContactRound,'reception.view'], ['Licences','/licences',Settings,'licences.view'], ['Booking requests','/booking-requests',Building2,'bookings.request']] },
+  { label: 'Main menu', items: [
+    ['Dashboard', '/', LayoutDashboard, null],
+    ['Analytics', '/analytics', BarChart3, 'dashboard.view'],
+    ['Enquiries', '/reception', ContactRound, 'reception.view'],
+    ['Calendar', '/calendar', CalendarDays, null],
+    ['Work updates', '/work-updates', MessageSquareText, 'work.manage']
+  ] },
   { label: 'Sales', items: [
     ['Leads', '/gre', ContactRound, 'leads.view'],
     ['Pipeline', '/sales-pipeline', Columns3, 'leads.view'],
     ['Follow-ups', '/follow-ups', CalendarClock, 'followups.manage'],
-    ['Calendar', '/calendar', CalendarDays, null]
+    ['Booking requests', '/booking-requests', BadgeCheck, 'bookings.request']
   ] },
   { label: 'Growth', items: [
     ['Campaigns', '/campaigns', Target, 'campaigns.view'],
@@ -41,7 +50,8 @@ const navGroups = [
   ] },
   { label: 'Operations', items: [
     ['Site Visits', '/site-visits', MapPin, 'followups.manage'],
-    ['Inventory', '/inventory', Building2, 'inventory.view']
+    ['Inventory', '/inventory', Building2, 'inventory.view'],
+    ['Staff licences', '/licences', KeyRound, 'licences.view']
   ] }
 ] as const;
 
@@ -57,8 +67,8 @@ const titles: Record<string, [string, string]> = {
   '/inventory': ['Inventory', 'Projects, units, holds and bookings'],
   '/analytics': ['Analytics', 'Sales, operations and inventory reporting'],
   '/work-updates': ['Work Updates', 'Daily updates and task progress'],
-  '/reception': ['Reception', 'Customer enquiries and their assignment'],
-  '/licences': ['Licences', 'Staff seats and allocations'],
+  '/reception': ['Enquiries', 'Customers you registered and who is handling them'],
+  '/licences': ['Staff licences', 'Seats for each role and who uses them'],
   '/booking-requests': ['Booking Requests', 'Property booking approvals'],
   '/notifications': ['Notifications', 'Reminders and alerts for your account'],
   '/settings': ['Settings', 'Workspace, workflow and account preferences']
@@ -108,6 +118,10 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', focusSearch);
   }, []);
 
+  // Admins already work every enquiry in Leads, so the reception list is only listed for receptionists.
+  const shown = (item: (typeof navGroups)[number]['items'][number]) => (!item[3] || can(item[3])) && !(item[1] === '/reception' && can('leads.view'));
+  const title = location.pathname === '/' && !can('dashboard.view') ? ['Dashboard', 'Your work for today'] : titles[location.pathname];
+
   const toggleCollapsed = () =>
     setCollapsed(current => {
       localStorage.setItem('gomata_sidebar_collapsed', String(!current));
@@ -116,7 +130,7 @@ export function AppShell() {
 
   const role =
     ({
-      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
+      ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[user?.role || ''] || 'CRM User';
 
   return (
@@ -135,11 +149,11 @@ export function AppShell() {
 
 
         <div className="sidebar-scroll">
-          {navGroups.filter(group => group.items.some(item => !item[3] || can(item[3]))).map(group => (
+          {navGroups.filter(group => group.items.some(shown)).map(group => (
             <div className="nav-group" key={group.label}>
               <div className="module-label">{group.label}</div>
               <nav>
-                {group.items.filter(item => !item[3] || can(item[3])).map(([label, to, Icon]) => (
+                {group.items.filter(shown).map(([label, to, Icon]) => (
                   <NavLink title={collapsed ? label : undefined} key={to} to={to} end={to === '/'} onClick={() => setOpen(false)}>
                     <Icon />
                     <span>{label}</span>
@@ -175,7 +189,7 @@ export function AppShell() {
               <span className="avatar">{(user?.name || 'U').split(' ').map(part => part[0]).slice(0, 2).join('').toUpperCase()}</span>
               <span>
                 <strong>{user?.name}</strong>
-                <small>{user?.email || role}</small>
+                <small>{role}</small>
               </span>
               <ChevronDown />
             </button>
@@ -195,8 +209,8 @@ export function AppShell() {
             <Menu />
           </button>
           <div className="topbar-title">
-            <h1>{(titles[location.pathname] || (location.pathname.startsWith('/gre/') ? ['Lead Profile'] : location.pathname.startsWith('/inventory/') ? ['Inventory'] : ['Gomata Vision']))[0]}</h1>
-            <p>{(titles[location.pathname] || (location.pathname.startsWith('/gre/') ? ['', 'Customer details, journey and activity'] : ['', 'Gomata Vision CRM']))[1]}</p>
+            <h1>{(title || (location.pathname.startsWith('/gre/') ? ['Lead Profile'] : location.pathname.startsWith('/inventory/') ? ['Inventory'] : ['Gomata Vision']))[0]}</h1>
+            <p>{(title || (location.pathname.startsWith('/gre/') ? ['', 'Customer details, journey and activity'] : ['', 'Gomata Vision CRM']))[1]}</p>
           </div>
           <div className="top-actions">
             {can('leads.view')&&<form className="global-search" onSubmit={event=>{event.preventDefault();const value=globalSearch.trim();if(value)navigate(`/gre?search=${encodeURIComponent(value)}`)}}>
@@ -211,7 +225,7 @@ export function AppShell() {
                 {unread > 0 && <i>{unread}</i>}
               </button>
               <button aria-label="Settings" title="Settings" onClick={() => navigate('/settings')}><Settings /></button>
-              <button aria-label="Help" title="Help — press ⌘K to search leads" onClick={() => globalSearchRef.current?.focus()}><HelpCircle /></button>
+              {can('leads.view')&&<button aria-label="Help" title="Help — press ⌘K to search leads" onClick={() => globalSearchRef.current?.focus()}><HelpCircle /></button>}
             </div>
           </div>
         </header>

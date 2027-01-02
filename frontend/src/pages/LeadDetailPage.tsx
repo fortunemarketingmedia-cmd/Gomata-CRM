@@ -36,6 +36,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../contexts/AuthContext';
 import { usePipelineStages } from '../lib/pipeline';
+import { LEAD_SOURCE_OPTIONS, leadSourceLabel } from '../components/LeadFormFields';
 
 type Details = {
   lead: Lead;
@@ -82,9 +83,9 @@ export function LeadDetailPage() {
   const nav = useNavigate();
   const [query] = useSearchParams();
   const { user } = useAuth();
-  const canManage = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
-  const logCall=async()=>{const outcome=window.prompt('Call outcome: INTERESTED, CALL_LATER, NO_RESPONSE, SITE_VISIT_REQUESTED, NOT_INTERESTED, WRONG_NUMBER or OTHER');if(!outcome)return;const remark=window.prompt('Call notes');if(!remark)return;try{await api(`/leads/${id}/calls`,{method:'POST',body:JSON.stringify({outcome:outcome.trim().toUpperCase(),remark})});window.location.reload()}catch(e:any){toast.show(e.message,'error')}};
-  const deleteLead=async()=>{if(!data)return;const reason=window.prompt(`Archive ${data.lead.name}? The lead leaves active lists, its reminders and visits are cancelled and any unit hold is released. An administrator or manager can restore it from Archived leads.\n\nReason for archiving:`,'');if(reason===null)return;if(reason.trim().length<3){toast.show('Give a reason for archiving the lead','error');return}try{await api(`/leads/${data.lead.id}`,{method:'DELETE',body:JSON.stringify({reason:reason.trim()})});toast.show('Lead archived');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
+  const canManage = user?.role === 'ADMIN';
+  const [loggingCall, setLoggingCall] = useState(false);
+  const deleteLead=async()=>{if(!data)return;const reason=window.prompt(`Archive ${data.lead.name}? The lead leaves active lists, its reminders and visits are cancelled and any unit hold is released. An Admin can restore it from Archived leads.\n\nReason for archiving:`,'');if(reason===null)return;if(reason.trim().length<3){toast.show('Give a reason for archiving the lead','error');return}try{await api(`/leads/${data.lead.id}`,{method:'DELETE',body:JSON.stringify({reason:reason.trim()})});toast.show('Lead archived');nav('/gre')}catch(error:any){toast.show(error.message,'error')}};
 
   const load = () =>
     api<Details>(`/leads/${id}`)
@@ -225,7 +226,7 @@ export function LeadDetailPage() {
       <section className="card lead-journey-tracker">
         <div className="tracker-header">
           <div>
-            <button className="secondary" onClick={()=>void logCall()}>Record call</button><span className="eyebrow">LEAD PROGRESSION</span>
+            <button className="secondary" onClick={()=>setLoggingCall(true)}>Record call</button><span className="eyebrow">LEAD PROGRESSION</span>
             <h3>Lead Journey Lifecycle</h3>
           </div>
           {lead.workflow_status === 'LOST' && (
@@ -328,10 +329,7 @@ export function LeadDetailPage() {
                       value={edit.leadSource}
                       onChange={e => setEdit({ ...edit, leadSource: e.target.value as LeadSource })}
                     >
-                      <option value="WALK_IN">Walk-in</option>
-                      <option value="WEBSITE">Website</option>
-                      <option value="CALLING">Calling</option>
-                      <option value="OTHER">Others</option>
+                      {LEAD_SOURCE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>
                 </div>
@@ -430,7 +428,7 @@ export function LeadDetailPage() {
                 <Info
                   icon={<CircleDot />}
                   label="Lead source"
-                  value={sourceLabel(lead.lead_source)}
+                  value={leadSourceLabel(lead.lead_source)}
                 />
                 <Info
                   icon={<CalendarDays />}
@@ -659,9 +657,21 @@ export function LeadDetailPage() {
           </section>
         </aside>
       </div>
+      {loggingCall && <CallModal leadId={Number(id)} name={lead.name} onClose={() => setLoggingCall(false)} onDone={() => { setLoggingCall(false); toast.show('Call recorded'); void load(); }} />}
       {uploadingDocument && <LeadDocumentModal leadId={Number(id)} onClose={() => setUploadingDocument(false)} onDone={() => { setUploadingDocument(false); toast.show('Customer document uploaded'); void load(); }} />}
     </>
   );
+}
+
+const CALL_OUTCOMES = ['INTERESTED', 'CALL_LATER', 'NO_RESPONSE', 'SITE_VISIT_REQUESTED', 'NOT_INTERESTED', 'WRONG_NUMBER', 'OTHER'];
+
+function CallModal({leadId,name,onClose,onDone}:{leadId:number;name:string;onClose:()=>void;onDone:()=>void}) {
+  const [outcome,setOutcome]=useState('');
+  const [remark,setRemark]=useState('');
+  const [busy,setBusy]=useState(false);
+  const toast=useToast();
+  const submit=async(event:React.FormEvent)=>{event.preventDefault();setBusy(true);try{await api(`/leads/${leadId}/calls`,{method:'POST',body:JSON.stringify({outcome,remark})});onDone()}catch(error:any){toast.show(error.message,'error')}finally{setBusy(false)}};
+  return <div className="modal-layer"><div className="modal small"><div className="modal-head"><div><span className="eyebrow">CUSTOMER CALL</span><h2>Record call</h2><p>{name}</p></div><button className="icon-button" onClick={onClose}><X/></button></div><form onSubmit={submit}><label>What happened? *<select required value={outcome} onChange={event=>setOutcome(event.target.value)}><option value="">Choose outcome</option>{CALL_OUTCOMES.map(item=><option key={item} value={item}>{contactOutcomeLabel(item)}</option>)}</select></label><label>Call notes *<textarea rows={3} required maxLength={1000} value={remark} onChange={event=>setRemark(event.target.value)} placeholder="What did the customer say?"/></label><div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{busy?'Saving…':'Save call'}</button></div></form></div></div>;
 }
 
 function LeadDocumentModal({leadId,onClose,onDone}:{leadId:number;onClose:()=>void;onDone:()=>void}) {
@@ -686,21 +696,10 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
 }
 
 
-function sourceLabel(value: string) {
-  return (
-    ({
-      WALK_IN: 'Walk-in',
-      WEBSITE: 'Website',
-      CALLING: 'Calling',
-      OTHER: 'Others'
-    } as Record<string, string>)[value] || value
-  );
-}
-
 function roleLabel(role: string) {
   return (
     ({
-      SUPER_ADMIN:'Super Admin',ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
+      ADMIN:'Admin',EMPLOYEE:'Employee',RECEPTIONIST:'Receptionist',SALESPERSON:'Salesperson'
     } as Record<string, string>)[role] || role
   );
 }

@@ -81,17 +81,19 @@ test('every registered API route has an access policy rule and no rule is stale'
 });
 
 test('permission matrix, masking, password and upload helpers', () => {
-  assert.equal(can('SUPER_ADMIN', 'staff.manage'), true);
+  assert.equal(can('SUPER_ADMIN', 'staff.manage'), false, 'the Super Admin role is retired');
   assert.equal(can('ADMIN', 'staff.manage'), true);
   assert.equal(can('ADMIN', 'staff.view'), true);
-  assert.equal(can('ADMIN', 'audit.view'), false);
-  assert.equal(can('ADMIN', 'integrations.manage'), false);
+  assert.equal(can('ADMIN', 'audit.view'), true);
+  assert.equal(can('ADMIN', 'integrations.manage'), true);
+  assert.equal(can('ADMIN', 'licences.manage'), true);
+  for (const role of ['EMPLOYEE', 'RECEPTIONIST', 'SALESPERSON']) for (const permission of ['staff.view', 'staff.manage', 'licences.manage', 'licences.view', 'integrations.manage', 'audit.view', 'settings.manage', 'dashboard.view'] as const) assert.equal(can(role, permission), false, `${role} must not hold ${permission}`);
   assert.equal(can('SALESPERSON', 'payments.record'), false);
   assert.equal(can('SALESPERSON', 'bookings.view_all'), false);
   assert.equal(can('SALESPERSON', 'bookings.view'), false);
   assert.equal(can('SALESPERSON', 'partners.view'), false);
   assert.equal(can('UNKNOWN', 'dashboard.view'), false);
-  assert.deepEqual([...ROLES], ['SUPER_ADMIN','ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON']);
+  assert.deepEqual([...ROLES], ['ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON']);
   assert.equal(maskAadhaar('123456789012'), 'XXXX XXXX 9012');
   assert.equal(maskPan('ABCDE1234F'), 'ABCXXXX34F');
   const shown = presentPartner({ id: 1, password_hash: 'secret', aadhaar_number: '123456789012', pan_number: 'ABCDE1234F', failed_login_count: 2 });
@@ -141,7 +143,7 @@ test('roles are enforced on every module and direct API requests cannot bypass t
 
   // GRE: no staff, audit, integrations, campaigns, partner records, bookings, payments or KYC.
   const forbiddenForGre: Array<[string, string, unknown?]> = [
-    ['get', '/api/staff'], ['post', '/api/staff', { name: 'X', email: 'x@example.com', role: 'SUPER_ADMIN' }], ['get', '/api/audit-logs'],
+    ['get', '/api/staff'], ['post', '/api/staff', { name: 'X', email: 'x@example.com', role: 'ADMIN' }], ['get', '/api/audit-logs'],
     ['get', '/api/integrations'], ['put', '/api/integrations/META', { enabled: true, displayName: 'Meta' }],
     ['get', '/api/campaigns'], ['get', `/api/channel-partners/${partner.id}/documents`], ['patch', `/api/channel-partners/${partner.id}/verification`, { status: 'VERIFIED' }],
     ['patch', `/api/channel-partners/${partner.id}`, { name: 'Hacked' }], ['get', '/api/channel-partners/report'],
@@ -194,18 +196,20 @@ test('roles are enforced on every module and direct API requests cannot bypass t
   assert.equal((await sellerA.post(`/api/inventory/bookings/${bookingId}/payments`).send({ amount: 5, paidAt: '2026-12-11', mode: 'CASH', stepId: 999999 })).status, 403);
   assert.equal((await sellerA.patch(`/api/inventory/bookings/${bookingId}`).send({ status: 'CANCELLED' })).status, 403, 'only managers change booking status');
 
-  // Managers: view staff but not manage it, no audit log, no integrations; full booking access.
+  // Every Admin has the same controls; the retired Super Admin role cannot be assigned.
   assert.equal((await manager.get('/api/staff')).status, 200);
-  assert.equal((await manager.post('/api/staff').send({ name: 'New Admin', email: 'na@example.com', role: 'SUPER_ADMIN' })).status, 403);
+  assert.equal((await manager.post('/api/staff').send({ name: 'New Admin', email: 'na@example.com', role: 'SUPER_ADMIN' })).status, 400);
   assert.equal((await manager.post(`/api/staff/${salesA}/deactivate`)).status, 200);
   assert.equal((await manager.post(`/api/staff/${salesA}/activate`)).status,200);
-  for (const [method, path] of [['patch', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/activate`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/reset-password`], ['post', `/api/staff/${(await adminAgent.get('/api/auth/me')).body.user.id}/revoke-sessions`]] as const) {
-    assert.equal((await manager[method](path).send({ role: 'SUPER_ADMIN' })).status, 404, `manager must not ${method.toUpperCase()} ${path}`);
-  }
   const managerStaffView = JSON.stringify((await manager.get(`/api/staff/${salesA}`)).body);
   assert.doesNotMatch(managerStaffView, /password_hash|token_hash|\$2[aby]\$/, 'staff records never carry password or token hashes');
-  assert.equal((await manager.get('/api/audit-logs')).status, 403);
-  assert.equal((await manager.put('/api/integrations/META').send({ enabled: true, displayName: 'Meta Lead Ads' })).status, 403);
+  for (const agent of [gre, sellerB]) {
+    assert.equal((await agent.post('/api/staff').send({ name: 'Nope', email: 'nope@example.com', role: 'EMPLOYEE' })).status, 403, 'only an Admin creates accounts');
+    assert.equal((await agent.get('/api/licences')).status, 403);
+    assert.equal((await agent.patch('/api/licences/ADMIN').send({ limit: 50 })).status, 403);
+  }
+  assert.equal((await manager.get('/api/audit-logs')).status, 200);
+  assert.equal((await manager.get('/api/integrations')).status, 200);
   assert.equal((await manager.get(`/api/inventory/bookings/${bookingId}`)).status, 200);
   const managerPartner = (await manager.get('/api/channel-partners')).body.partners.find((item: any) => item.id === partner.id);
   assert.equal(managerPartner.password_hash, undefined);
@@ -270,7 +274,7 @@ test('staff lifecycle: create with set-up link, edit, deactivate and reactivate 
   // Guard rails: no self-deactivation, no self role change, the last administrator stays.
   const adminId = (await adminAgent.get('/api/auth/me')).body.user.id;
   assert.equal((await adminAgent.post(`/api/staff/${adminId}/deactivate`)).status, 400);
-  assert.equal((await adminAgent.patch(`/api/staff/${adminId}`).send({ role: 'ADMIN' })).status, 400);
+  assert.equal((await adminAgent.patch(`/api/staff/${adminId}`).send({ role: 'EMPLOYEE' })).status, 400);
 
   // Admin-issued reset link and forced sign-out.
   const reset = await adminAgent.post(`/api/staff/${id}/reset-password`).send({});
@@ -484,9 +488,9 @@ test('restarts and repeated migrations never change existing records', async () 
 
   const result = await runMigrations(pool);
   assert.deepEqual(result.applied, []);
-  assert.deepEqual(result.skipped, ['001', '002', '003','004']);
+  assert.deepEqual(result.skipped, ['001', '002', '003','004','005']);
   const versions = (await db.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version);
-  assert.deepEqual(versions, ['001', '002', '003','004']);
+  assert.deepEqual(versions, ['001', '002', '003','004','005']);
   // A migration that was edited after being applied is detected.
   await db.query("UPDATE schema_migrations SET checksum='tampered' WHERE version='002'");
   await assert.rejects(runMigrations(pool), /checksum/i);
@@ -525,10 +529,15 @@ test('licences: finite seat cap, concurrent allocation, release, reassignment an
   assert.ok(snapshot.history.some((r:any)=>r.action==='RELEASED'&&r.user_id===next.body.staff.id));
   await addUser('Admin','newadmin@example.com','ADMIN');
   const a=await signIn('newadmin@example.com');
-  assert.equal((await a.patch('/api/licences/EMPLOYEE').send({limit:99})).status,403);
-  const superId=(await sa.get('/api/auth/me')).body.user.id;
-  assert.equal((await a.post('/api/staff/'+superId+'/reset-password').send({password:PASSWORD})).status,404);
-  assert.equal((await a.post('/api/staff').send({name:'Escalate',email:'escalate@example.com',role:'SUPER_ADMIN',password:PASSWORD})).status,403);
+  assert.equal((await a.patch('/api/licences/EMPLOYEE').send({limit:99})).status,200);
+  const firstAdmin=(await sa.get('/api/auth/me')).body.user.id,secondAdmin=(await a.get('/api/auth/me')).body.user.id;
+  assert.equal((await a.post('/api/staff').send({name:'Escalate',email:'escalate@example.com',role:'SUPER_ADMIN',password:PASSWORD})).status,400);
+  // The workspace can never lose its last Admin, through the API or directly in the database.
+  assert.equal((await a.post('/api/staff/'+secondAdmin+'/deactivate')).status,400);
+  assert.equal((await a.post('/api/staff/'+firstAdmin+'/deactivate')).status,200);
+  assert.equal((await sa.get('/api/auth/me')).status,401);
+  await assert.rejects(db.query('UPDATE users SET active=FALSE WHERE id=$1',[secondAdmin]),/At least one active Admin/);
+  await assert.rejects(db.query("UPDATE users SET role='EMPLOYEE' WHERE id=$1",[secondAdmin]),/At least one active Admin/);
 });
 
 test('employee and receptionist boundaries; salesperson booking approval is atomic',async()=>{
@@ -591,9 +600,10 @@ test('legacy migration refuses ambiguous mapping and preserves existing staff an
  try{
    delete process.env.LEGACY_GRE_ROLE;delete process.env.LEGACY_ADMIN_MAPPING;
    await assert.rejects(runMigrations(pool),/explicit LEGACY_GRE_ROLE/);
-   process.env.LEGACY_GRE_ROLE='SALESPERSON';process.env.LEGACY_ADMIN_MAPPING='ALL';
+   process.env.LEGACY_GRE_ROLE='SALESPERSON';
    await runMigrations(pool);
-   assert.equal((await db.query('SELECT role FROM users WHERE id=$1',[a])).rows[0].role,'SUPER_ADMIN');
+   assert.equal((await db.query('SELECT role FROM users WHERE id=$1',[a])).rows[0].role,'ADMIN');
+   assert.deepEqual((await db.query('SELECT role,seat_limit,allocated FROM licence_limits ORDER BY role')).rows.map((r:any)=>r.role),['ADMIN','EMPLOYEE','RECEPTIONIST','SALESPERSON']);
    assert.equal((await db.query('SELECT role FROM users WHERE id=$1',[g])).rows[0].role,'SALESPERSON');
    assert.equal((await db.query('SELECT assigned_to FROM leads WHERE id=$1',[l])).rows[0].assigned_to,g);
    assert.equal((await db.query('SELECT old_role FROM licence_migration_history WHERE user_id=$1',[g])).rows[0].old_role,'GRE_EXECUTIVE');
@@ -601,4 +611,105 @@ test('legacy migration refuses ambiguous mapping and preserves existing staff an
    if(oldGre===undefined)delete process.env.LEGACY_GRE_ROLE;else process.env.LEGACY_GRE_ROLE=oldGre;
    if(oldAdmin===undefined)delete process.env.LEGACY_ADMIN_MAPPING;else process.env.LEGACY_ADMIN_MAPPING=oldAdmin;
  }
+});
+
+test('retiring Super Admin keeps accounts, seats, sessions and history',async()=>{
+ process.env.NODE_ENV='test';
+ await pool.query('DROP SCHEMA IF EXISTS public CASCADE');await pool.query('CREATE SCHEMA public');
+ const {migrations,migrationChecksum}=await import('./migrations/index.js');
+ await pool.query('CREATE TABLE schema_migrations(version VARCHAR(20) PRIMARY KEY,name VARCHAR(120) NOT NULL,checksum CHAR(64) NOT NULL,applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,execution_ms INTEGER NOT NULL DEFAULT 0)');
+ for(const m of migrations.slice(0,4)){
+   for(const sql of m.statements)await pool.query(sql);
+   await pool.query('INSERT INTO schema_migrations(version,name,checksum) VALUES($1,$2,$3)',[m.version,m.name,migrationChecksum(m)]);
+ }
+ await db.query("UPDATE licence_limits SET seat_limit=2 WHERE role IN ('SUPER_ADMIN','ADMIN')");
+ const add=async(name:string,role:string)=>Number((await db.query('INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id',[name,name+'@example.com',bcrypt.hashSync(PASSWORD,4),role])).rows[0].id);
+ const first=await add('first','SUPER_ADMIN'),second=await add('second','SUPER_ADMIN'),plain=await add('plain','ADMIN');
+ await db.query("INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,repeat('a',64),CURRENT_TIMESTAMP+interval '1 day')",[first]);
+ const result=await runMigrations(pool);
+ assert.deepEqual(result.applied,['005']);
+ assert.deepEqual((await db.query('SELECT id,role,active FROM users ORDER BY id')).rows,[first,second,plain].map(id=>({id,role:'ADMIN',active:true})));
+ const seats=(await db.query("SELECT seat_limit,allocated FROM licence_limits WHERE role='ADMIN'")).rows[0];
+ assert.deepEqual(seats,{seat_limit:4,allocated:3});
+ assert.equal((await db.query("SELECT 1 FROM licence_limits WHERE role='SUPER_ADMIN'")).rowCount,0);
+ assert.equal((await db.query('SELECT 1 FROM sessions')).rowCount,1);
+ assert.deepEqual((await db.query("SELECT user_id FROM licence_history WHERE role='SUPER_ADMIN' AND action='RELEASED' ORDER BY user_id")).rows.map((r:any)=>r.user_id),[first,second]);
+ await assert.rejects(db.query("UPDATE users SET role='SUPER_ADMIN' WHERE id=$1",[first]));
+ assert.deepEqual((await runMigrations(pool)).applied,[]);
+});
+
+test('one sign-in page: staff and channel partners each open their own account',async()=>{
+ await freshDatabase();const sa=await admin();
+ const created=await sa.post('/api/staff').send({name:'Front Desk',email:'desk@example.com',role:'RECEPTIONIST',password:PASSWORD});
+ assert.equal(created.status,201,JSON.stringify(created.body));
+ const partner=(await sa.post('/api/channel-partners').send({name:'Realty Partner',phone:'9822200009',email:'broker@example.com',password:PASSWORD})).body.partner;
+
+ // The two kinds of account never share an email, whichever is created or edited second.
+ assert.equal((await sa.post('/api/staff').send({name:'Clash',email:'Broker@example.com',role:'EMPLOYEE',password:PASSWORD})).status,409);
+ assert.equal((await sa.patch('/api/staff/'+created.body.staff.id).send({email:'broker@example.com'})).status,409);
+ assert.equal((await sa.post('/api/channel-partners').send({name:'Clash',phone:'9822200010',email:'Desk@example.com',password:PASSWORD})).status,409);
+ assert.equal((await sa.patch('/api/channel-partners/'+partner.id).send({email:'desk@example.com'})).status,409);
+
+ const browser=request.agent(app);
+ const asPartner=await browser.post('/api/auth/login').send({email:'broker@example.com',password:PASSWORD});
+ assert.equal(asPartner.status,200);assert.equal(asPartner.body.account,'partner');assert.equal(asPartner.body.permissions,undefined);
+ assert.equal((await browser.get('/api/partner/dashboard')).status,200);
+ for(const path of ['/api/auth/me','/api/leads','/api/personal-dashboard','/api/dashboard'])assert.equal((await browser.get(path)).status,401,path);
+
+ // Signing in as staff in the same browser replaces the partner session, and the other way round.
+ const asStaff=await browser.post('/api/auth/login').send({email:'desk@example.com',password:PASSWORD});
+ assert.equal(asStaff.body.account,'staff');assert.equal(asStaff.body.user.role,'RECEPTIONIST');
+ assert.equal((await browser.get('/api/partner/dashboard')).status,401);
+ assert.equal((await db.query('SELECT 1 FROM channel_partner_sessions')).rowCount,0);
+ await browser.post('/api/auth/login').send({email:'broker@example.com',password:PASSWORD});
+ assert.equal((await browser.get('/api/auth/me')).status,401);
+
+ // The partner sign-in address never opens a staff account.
+ assert.equal((await request(app).post('/api/partner-auth/login').send({email:'desk@example.com',password:PASSWORD})).status,401);
+
+ // Accounts that shared an email before this rule still work: the password decides.
+ await db.query("UPDATE channel_partners SET email='desk@example.com',password_hash=$1 WHERE id=$2",[bcrypt.hashSync('Partner-pass-2026',4),partner.id]);
+ assert.equal((await request(app).post('/api/auth/login').send({email:'desk@example.com',password:PASSWORD})).body.account,'staff');
+ assert.equal((await request(app).post('/api/auth/login').send({email:'desk@example.com',password:'Partner-pass-2026'})).body.account,'partner');
+
+ // Lockout and suspension apply to partners on the shared page too.
+ await db.query("UPDATE channel_partners SET email='broker@example.com' WHERE id=$1",[partner.id]);
+ for(let i=0;i<5;i++)assert.equal((await request(app).post('/api/auth/login').send({email:'broker@example.com',password:'wrong-password-1'})).status,401);
+ const locked=await request(app).post('/api/auth/login').send({email:'broker@example.com',password:'Partner-pass-2026'});
+ assert.equal(locked.status,401);assert.match(locked.body.error,/locked/);
+ await db.query("UPDATE channel_partners SET locked_until=NULL,failed_login_count=0,status='INACTIVE' WHERE id=$1",[partner.id]);
+ assert.equal((await request(app).post('/api/auth/login').send({email:'broker@example.com',password:'Partner-pass-2026'})).status,401);
+});
+
+test('personal dashboards show each role only its own work, enquiries and leads',async()=>{
+ await freshDatabase();const sa=await admin();
+ const employee=await addUser('Employee','employee@example.com','EMPLOYEE');
+ await addUser('Reception','reception@example.com','RECEPTIONIST');
+ const sellerId=await addUser('Seller','seller@example.com','SALESPERSON');
+ const e=await signIn('employee@example.com'),r=await signIn('reception@example.com'),s=await signIn('seller@example.com');
+ const captured=await r.post('/api/leads/batch').send({leads:[lead('9871100011'),lead('9871100012')]});assert.equal(captured.status,201);
+ const leadId=captured.body.leads[0].id;
+ await db.query("INSERT INTO followups(lead_id,assigned_to,scheduled_at,remark,created_by) VALUES($1,$2,CURRENT_TIMESTAMP-interval '1 hour','Call back',$2)",[leadId,sellerId]);
+ const soon=new Date(Date.now()+60000).toISOString();
+ const assign=(body:object)=>sa.post('/api/calendar/events').send({title:'Stock brochures',eventType:'TASK',startsAt:soon,assignedTo:employee,...body});
+ const task=(await assign({})).body.event;
+ assert.equal((await assign({title:'Customer papers',leadId})).status,201);
+
+ const mine=(await e.get('/api/personal-dashboard')).body;
+ assert.equal(mine.tasks.open,1);assert.deepEqual(mine.schedule.map((i:any)=>i.title),['Stock brochures'],'customer-linked work is not shown to an employee');
+ assert.equal(mine.reception,null);assert.equal(mine.sales,null);assert.equal(mine.updateSentToday,false);
+ const notes=(await e.get('/api/notifications')).body.notifications.map((n:any)=>n.message);
+ assert.ok(notes.some((m:string)=>m.startsWith('Stock brochures')),'allocated work is announced');
+ assert.ok(!notes.some((m:string)=>m.includes('Customer papers')));
+ assert.equal((await e.patch('/api/calendar/events/'+task.id).send({status:'COMPLETED'})).status,200);
+ await e.post('/api/work-updates').send({remark:'Brochures stocked',eventId:task.id,progress:100});
+ const after=(await e.get('/api/personal-dashboard')).body;
+ assert.equal(after.tasks.open,0);assert.equal(after.tasks.completed_week,1);assert.equal(after.updateSentToday,true);
+
+ const desk=(await r.get('/api/personal-dashboard')).body;
+ assert.equal(desk.reception.today,2);assert.equal(desk.reception.recent[0].assigned_name,'Seller');assert.equal(desk.sales,null);assert.equal(desk.updates.length,0);
+ const sales=(await s.get('/api/personal-dashboard')).body;
+ assert.equal(sales.sales.active,2);assert.equal(sales.sales.followups.overdue,1);assert.equal(sales.sales.next[0].lead_id,leadId);assert.equal(sales.reception,null);
+ await addUser('Other','other@example.com','SALESPERSON');const other=(await (await signIn('other@example.com')).get('/api/personal-dashboard')).body;
+ assert.equal(other.sales.active,0);assert.equal(other.sales.next.length,0);
 });

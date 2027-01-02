@@ -26,7 +26,7 @@ export async function findMatchingLead(client: Db, match: { phone: string; email
 }
 
 export async function systemUserId(client: Db) {
-  const row = (await client.query<any>("SELECT id FROM users WHERE active=TRUE ORDER BY CASE role WHEN 'SUPER_ADMIN' THEN 1 WHEN 'ADMIN' THEN 2 ELSE 3 END,id LIMIT 1")).rows[0];
+  const row = (await client.query<any>("SELECT id FROM users WHERE active=TRUE ORDER BY CASE role WHEN 'ADMIN' THEN 1 ELSE 2 END,id LIMIT 1")).rows[0];
   if (!row) throw new HttpError(503, 'No active CRM user is configured to receive leads');
   return Number(row.id);
 }

@@ -39,7 +39,7 @@ export function registerPublicRoutes(app: Express, db: Db, limiters: ReturnType<
     if (d.remark) await client.query("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'REMARK',$3)", [item.id, actor, d.remark]);
     await audit(client, actor, 'LEAD_CREATED_VIA_QR', 'LEAD', item.id, { source: d.leadSource, referenceName: d.referenceName, batchSize });
     await notifyManagers(client, 'WALK_IN', 'New QR Lead Enquiry', `${d.name} • ${d.contact} • New lead submitted via QR code`, `/gre/${item.id}`);
-    const isManager = (await client.query("SELECT 1 FROM users WHERE id=$1 AND role IN ('SUPER_ADMIN','ADMIN')", [assignedTo])).rows[0];
+    const isManager = (await client.query("SELECT 1 FROM users WHERE id=$1 AND role='ADMIN'", [assignedTo])).rows[0];
     if (!isManager) await notifyOnce(client, assignedTo, 'WALK_IN', 'Guest arrived', `${d.name} • ${d.contact} • Assigned to you`, `/gre/${item.id}`);
     return { serial_no: item.serial_no, name: item.name };
   };

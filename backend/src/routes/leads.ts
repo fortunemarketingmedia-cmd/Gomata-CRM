@@ -9,7 +9,7 @@ import { transaction } from '../db.js';
 import { asyncRoute, HttpError } from '../http.js';
 import { can } from '../security/permissions.js';
 import { leadType, leadSource, workflowStatus, lostReason, pipelineTransition, leadInput, leadBatchInput, followupInput, directFollowupInput, importRow, cleanContact, businessDay, roleLabel, audit, addFollowup, projectIdByName, selectLeadAssignee } from '../services/crm.js';
-import { applyStageChange, cancelPendingReminders, notifyOnce } from '../services/workflow.js';
+import { allowedTransitions, applyStageChange, cancelPendingReminders, notifyOnce } from '../services/workflow.js';
 import { createDueNotifications } from '../jobs/reminders.js';
 import { refreshPlotStatus } from '../services/inventory-state.js';
 import { sendWhatsAppText } from '../services/integrations.js';
@@ -37,7 +37,7 @@ export function registerLeadRoutes(app: Express, db: Db) {
   };
   const assertAssignable=async(client:Db,userId:number,projectName?:string|null)=>{
     const user=(await client.query<any>('SELECT id,name,active,role FROM users WHERE id=$1',[userId])).rows[0];
-    if(!user?.active||!['SALESPERSON','ADMIN','SUPER_ADMIN'].includes(user.role))throw new HttpError(400,'Select a valid assigned executive');
+    if(!user?.active||!['SALESPERSON','ADMIN'].includes(user.role))throw new HttpError(400,'Select a valid assigned executive');
     const projectId=await projectIdByName(client,projectName);
     if(projectId){const rows=(await client.query<any>('SELECT project_id FROM user_project_access WHERE user_id=$1',[userId])).rows;if(rows.length&&!rows.some(row=>Number(row.project_id)===projectId))throw new HttpError(400,`${user.name} does not have access to project ${projectName}`);}
     return user;
@@ -302,8 +302,12 @@ export function registerLeadRoutes(app: Express, db: Db) {
     if(!parsed.success)throw new HttpError(400,'Choose a call outcome and enter a remark');
     const lead=await ownLead(db,req.user!,req.params.id);
     const item=await transaction(db,async c=>{
-      const row=(await c.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES($1,$2,'REMARK',$3,$4) RETURNING *",[lead.id,req.user!.id,'Call: '+parsed.data.outcome+' — '+parsed.data.remark,{kind:'CALL',outcome:parsed.data.outcome}])).rows[0];
-      await recordAudit(c,'CALL_RECORDED','LEAD',lead.id,{outcome:parsed.data.outcome});return row;
+      const row=(await c.query("INSERT INTO lead_activities(lead_id,user_id,type,content,metadata) VALUES($1,$2,'REMARK',$3,$4) RETURNING *",[lead.id,req.user!.id,'Call: '+parsed.data.outcome.toLowerCase().replace(/_/g,' ')+' — '+parsed.data.remark,{kind:'CALL',outcome:parsed.data.outcome}])).rows[0];
+      await recordAudit(c,'CALL_RECORDED','LEAD',lead.id,{outcome:parsed.data.outcome});
+      // The first call is the first contact: a new lead moves to Contacted, which also stops the response reminder.
+      if(lead.workflow_status==='NEW'&&(await allowedTransitions(c)).NEW?.includes('CONTACTED'))await applyStageChange(c,req.user!.id,Number(lead.id),{to:'CONTACTED',remark:'Call recorded',contactOutcome:parsed.data.outcome});
+      else await c.query('UPDATE leads SET last_contact_at=CURRENT_TIMESTAMP,first_contacted_at=COALESCE(first_contacted_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=$1',[lead.id]);
+      return row;
     });res.status(201).json({activity:item});
   }));
   app.post('/api/leads/:id/remarks',asyncRoute(async(req,res)=>{const parsed=z.object({remark:z.string().trim().min(1).max(1000)}).safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'Remark is required'});const lead=await ownLead(db,req.user!,req.params.id);const id=await transaction(db,async client=>{const row=(await client.query<any>("INSERT INTO lead_activities(lead_id,user_id,type,content) VALUES ($1,$2,'REMARK',$3) RETURNING id",[lead.id,req.user!.id,parsed.data.remark])).rows[0];await client.query('UPDATE leads SET last_contact_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1',[lead.id]);await audit(client,req.user!.id,'REMARK_ADDED','LEAD',Number(lead.id));return row.id;});res.status(201).json({id});}));

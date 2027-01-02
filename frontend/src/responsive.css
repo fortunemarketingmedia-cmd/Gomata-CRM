@@ -431,3 +431,38 @@
   .stage-actions .icon-button { min-width: 34px; width: 34px; }
   .stage-row { gap: 8px; }
 }
+
+/* ---------- Personal dashboards (Employee, Receptionist, Salesperson) ---------- */
+.kpi-strip.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpi-strip.four .kpi-cell:nth-child(n) { grid-column: auto; border-top: 0; }
+.kpi-strip.four .kpi-cell:nth-child(n+2) { border-left: 1px solid var(--border-color); }
+.dashboard-grid.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.table-card.static tbody tr { cursor: default; }
+.work-list { padding: 8px 20px 14px; }
+.work-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.work-row + .work-row { border-top: 1px solid var(--border-subtle); }
+.work-row > .secondary, .work-row > .inventory-status { flex: none; }
+.work-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: #eff6ff; color: var(--c-blue); }
+.work-icon svg { width: 17px; height: 17px; }
+.work-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: var(--text-secondary); }
+.work-text strong, .work-text small { display: block; }
+.work-text strong { color: var(--text-primary); font-weight: 600; font-size: 14px; }
+.work-text small { margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
+.work-text small.overdue-text { color: #b42318; }
+.work-text p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 1100px) { .dashboard-grid.even { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) {
+  .kpi-strip.four { grid-template-columns: 1fr 1fr; }
+  .kpi-strip.four .kpi-cell:nth-child(n) { border-left: 0; }
+  .kpi-strip.four .kpi-cell:nth-child(2n) { border-left: 1px solid var(--border-color); }
+  .kpi-strip.four .kpi-cell:nth-child(n+3) { border-top: 1px solid var(--border-color); }
+}
+
+/* ---------- Add staff dialog ---------- */
+.role-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-subtle); font-size: 13px; color: var(--text-secondary); }
+.role-note button { flex: none; }
+.role-note.warn { border-color: #fecdca; background: #fffbfa; color: #912018; }
+
+/* Row actions stay in view while the user list scrolls sideways */
+.staff-admin th:nth-child(6), .staff-admin td:nth-child(6) { position: sticky; right: 0; background: var(--bg-table-head); box-shadow: -1px 0 0 var(--border-subtle); }
+.staff-admin td:nth-child(6) { background: #fff; }

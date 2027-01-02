@@ -1,5 +1,5 @@
 export type LeadType = 'HOT' | 'WARM' | 'COLD';
-export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
+export type UserRole = 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
 export type LeadSource = 'META'|'INSTAGRAM'|'FACEBOOK'|'WHATSAPP'|'WEBSITE'|'GOOGLE'|'CHANNEL_PARTNER'|'REFERRAL'|'WALK_IN'|'CALLING'|'MANUAL'|'OTHER';
 export type BuiltinStage = 'NEW'|'CONTACTED'|'QUALIFIED'|'FOLLOW_UP'|'SITE_VISIT'|'SITE_VISIT_COMPLETED'|'OFFICE_VISIT'|'NEGOTIATION'|'BOOKING_PENDING'|'WON'|'LOST';
 /** Built-in keys plus custom stages managed from the Sales Pipeline (keys start with C_). */
