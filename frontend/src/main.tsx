@@ -13,11 +13,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles.css';
 import './ui-fixes.css';
 import './responsive.css';
-import {PersonalDashboard,ReceptionPage,WorkUpdatesPage,LicencesPage,BookingRequestsPage} from './pages/StaffWorkspacePage';
+import {ReceptionPage,WorkUpdatesPage,LicencesPage,BookingRequestsPage} from './pages/StaffWorkspacePage';
 
 // Each page is its own chunk, so the first load only fetches the shell and the page being opened.
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then(m => ({ default: m.ResetPasswordPage })));
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const PersonalDashboardPage = lazy(() => import('./pages/PersonalDashboardPage').then(m => ({ default: m.PersonalDashboardPage })));
 const LeadsPage = lazy(() => import('./pages/LeadsPage').then(m => ({ default: m.LeadsPage })));
 const LeadDetailPage = lazy(() => import('./pages/LeadDetailPage').then(m => ({ default: m.LeadDetailPage })));
 const FollowupsPage = lazy(() => import('./pages/FollowupsPage').then(m => ({ default: m.FollowupsPage })));
@@ -36,7 +37,7 @@ const ChannelPartnersPage = lazy(() => import('./pages/ChannelPartnersPage').the
 const PartnerPortalPage = lazy(() => import('./pages/PartnerPortalPage').then(m => ({ default: m.PartnerPortalPage })));
 
 function Protected() {
-  const { user, loading } = useAuth();
+  const { user, partner, loading } = useAuth();
   if (loading)
     return (
       <div className="splash">
@@ -44,7 +45,7 @@ function Protected() {
         <strong>GOMATA VISION</strong>
       </div>
     );
-  return user ? <AppShell /> : <Navigate to="/login" replace />;
+  return user ? <AppShell /> : <Navigate to={partner ? '/partner-portal' : '/login'} replace />;
 }
 
 /** Sends staff away from a page their role cannot use; the API refuses the data regardless. */
@@ -53,24 +54,25 @@ function RequirePermission({ permission, children }: { permission: string; child
   return can(permission) ? children : <Navigate to="/" replace />;
 }
 
-function Home(){const {can}=useAuth();return can('dashboard.view')?<DashboardPage/>:<PersonalDashboard/>;}
+function Home(){const {can}=useAuth();return can('dashboard.view')?<DashboardPage/>:<PersonalDashboardPage/>;}
 function LoginRoute() {
-  const { user, loading } = useAuth();
+  const { user, partner, loading } = useAuth();
   if (loading)
     return (
       <div className="splash">
         <div className="spinner" />
       </div>
     );
-  return user ? <Navigate to="/" replace /> : <LoginPage />;
+  return user || partner ? <Navigate to={user ? '/' : '/partner-portal'} replace /> : <LoginPage />;
 }
 
-const portalHost=window.location.hostname.toLowerCase();
-const partnerPortal=portalHost.startsWith('partner.')||portalHost.startsWith('partners.')||window.location.pathname.startsWith('/partner-portal');
+// Channel partner password links carry ?reset_token= on whichever address the portal is published at.
+const partnerResetToken=new URLSearchParams(window.location.search).get('reset_token');
+if(partnerResetToken)window.history.replaceState(null,'',window.location.pathname);
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {partnerPortal?<ToastProvider><ErrorBoundary><PartnerPortalPage/></ErrorBoundary></ToastProvider>:
+    {partnerResetToken?<ErrorBoundary><Suspense fallback={<div className="loading">Loading…</div>}><ResetPasswordPage authBase="/partner-auth" token={partnerResetToken} onDone={()=>window.location.assign('/login')}/></Suspense></ErrorBoundary>:
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
@@ -81,6 +83,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/lead-capture" element={<PublicLeadFormPage />} />
             <Route path="/lead-form" element={<PublicLeadFormPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+            {/* Channel partners: signs in at /login, checks its own session */}
+            <Route path="/partner-portal" element={<PartnerPortalPage />} />
 
             {/* Protected CRM routes */}
             <Route element={<Protected />}>

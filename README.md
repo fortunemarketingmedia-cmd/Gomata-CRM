@@ -87,7 +87,7 @@ Set `TEST_DATABASE_URL` in `backend/.env` if the test database uses a different 
 
 ## Roles and security
 
-Access is decided on the server. `backend/src/security/policy.ts` maps every API route to a permission and denies anything not listed; `backend/src/security/permissions.ts` defines what each role (Administrator, Manager, GRE Executive, Sales Executive) can do, and channel partners use a separate portal session. Staff can additionally be limited to selected projects. Administrators manage staff, project access, set-up and reset links and sessions under Settings, Staff & access, and every sensitive operation is recorded in the append-only audit log (Settings, Audit log).
+Access is decided on the server. `backend/src/security/policy.ts` maps every API route to a permission and denies anything not listed; `backend/src/security/permissions.ts` defines what each role (Admin, Employee, Receptionist, Salesperson) can do, and channel partners use a separate portal session. Staff can additionally be limited to selected projects. Administrators manage staff, project access, set-up and reset links and sessions under Settings, Users & access, and every sensitive operation is recorded in the append-only audit log (Settings, Audit log).
 
 Sessions are httpOnly, SameSite=Strict cookies whose tokens are stored only as hashes. Sessions expire after `SESSION_DAYS` or `SESSION_IDLE_MINUTES` of inactivity and are revoked when a password changes or an account is disabled or its role or project access changes. Accounts lock for `LOGIN_LOCKOUT_MINUTES` after `MAX_FAILED_LOGINS` failed sign-ins. Password reset links are single use and expire after `PASSWORD_RESET_MINUTES`. Configure `SMTP_URL` and `MAIL_FROM` so reset links can be e-mailed.
 
@@ -159,25 +159,42 @@ Use Node.js 24 LTS in production. The full check (lint, typecheck, tests, build)
 2. Update schemas flagged by `npm run typecheck`, and the error formatting in `backend/src/http.ts`.
 3. Run `npm run check` and the manual test checklist.
 
-## Staff licences (migration 004)
+## Accounts and sign-in
 
-Five internal roles: Super Admin, Admin, Employee, Receptionist, Salesperson.
+Everyone signs in at `/login`, and their own dashboard opens:
+
+| Account | Created by an Admin in | Opens |
+| --- | --- | --- |
+| Admin | Settings, Users & access | Business dashboard and every module |
+| Employee | Settings, Users & access | Own tasks, calendar and work updates |
+| Receptionist | Settings, Users & access | Employee features, enquiry registration and QR |
+| Salesperson | Settings, Users & access | Employee features, own leads, follow-ups, plots and booking requests |
+| Channel partner | Channel Partners (with an email and password) | `/partner-portal` |
+
+There is no public registration for staff. One email address can belong to a
+staff member or to a channel partner, not both.
+
+## Staff licences (migrations 004 and 005)
+
+Four internal roles: Admin, Employee, Receptionist, Salesperson. Migration 005
+retires Super Admin: its accounts and seats become Admin, and Admins manage all
+staff, licence limits, integrations and the audit log.
 Channel partners and anonymous public QR submissions do not consume seats.
 Active accounts consume one seat in their role. Deactivation releases the seat;
-reactivation and role changes require available capacity. Super Admin manages
-limits in the Licences module. Existing active usage is the initial limit for
-each category (minimum one Super Admin); new categories start at zero.
+reactivation and role changes require available capacity. An Admin manages
+limits under Staff licences, or adds a seat while creating a user. Existing active usage is the initial limit for
+each category; new categories start at zero.
 No automatic billing or subscription is included.
 
 Before upgrading a populated database, review existing Administrator and GRE
-accounts and explicitly set these environment variables for the migration:
+accounts and set the GRE mapping for the migration:
 
-- `LEGACY_ADMIN_MAPPING=ALL` maps every former Administrator to Super Admin;
-  `OLDEST` maps only the oldest active Administrator and maps others to Admin.
+- `LEGACY_ADMIN_MAPPING` is no longer needed. Every former Administrator and
+  Manager becomes an Admin with full control; review Manager accounts first.
 - `LEGACY_GRE_ROLE=SALESPERSON` retains sales-lead access for GRE accounts;
   `RECEPTIONIST` restricts them to enquiry intake. Review existing assignments
   before selecting this option. Existing user IDs and business records remain.
 
-The migration refuses to proceed without these choices, retains original role
+The migration refuses to proceed without the GRE choice when GRE accounts exist, retains original role
 mapping history and revokes existing staff sessions. Back up and verify the
 database before deployment. No production migration is run by the test suite.

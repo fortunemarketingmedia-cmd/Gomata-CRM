@@ -65,8 +65,8 @@ async function main() {
       payment_plan_milestones, payment_plans, project_sales_assignments, plots, channel_partner_projects, channel_partner_documents,
       channel_partner_sessions, commission_slabs, channel_partners, campaigns, realestate_projects, password_reset_requests, audit_logs
       RESTART IDENTITY CASCADE`);
-    await client.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role<>'SUPER_ADMIN')");
-    await client.query("UPDATE users SET active=FALSE WHERE role<>'SUPER_ADMIN' AND active AND email LIKE '%@demo.gomatavision.local'");
+    await client.query("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role<>'ADMIN' OR email LIKE '%@demo.gomatavision.local')");
+    await client.query("UPDATE users SET active=FALSE WHERE active AND email LIKE '%@demo.gomatavision.local'");
     await client.query("UPDATE licence_limits SET seat_limit=GREATEST(seat_limit,allocated+10) WHERE role IN ('ADMIN','SALESPERSON')");
     await client.query('DELETE FROM pipeline_stages');
     await insertBuiltinStages(client);
@@ -77,7 +77,7 @@ async function main() {
 }
 
 async function seed(db: Db) {
-  const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='SUPER_ADMIN' ORDER BY id LIMIT 1")).rows[0];
+  const admin = (await db.query<{ id: number }>("SELECT id FROM users WHERE role='ADMIN' AND email NOT LIKE '%@demo.gomatavision.local' ORDER BY id LIMIT 1")).rows[0];
   if (!admin) throw new Error('No administrator account exists; start the app once to create it.');
   const unusable = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
   const team: number[] = [admin.id];

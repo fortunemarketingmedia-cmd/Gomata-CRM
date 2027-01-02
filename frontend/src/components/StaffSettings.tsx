@@ -5,11 +5,12 @@ import { api, fmtDateTime } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from './Toast';
 
-type Role = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
+type Role = 'ADMIN' | 'EMPLOYEE' | 'RECEPTIONIST' | 'SALESPERSON';
 type Staff = {
   id: number; name: string; email: string; phone: string; role: Role; role_label: string; active: boolean;
   last_login_at: string | null; locked_until: string | null; project_ids: number[]; open_leads: number; active_sessions: number; accepting_leads?: boolean;
 };
+type Seat = { role: Role; seat_limit: number; allocated: number; available: number };
 type Project = { id: number; name: string };
 type LinkNotice = { title: string; link: string; expiresAt: string; emailed: boolean };
 
@@ -42,12 +43,47 @@ function LinkDialog({ notice, onClose }: { notice: LinkNotice; onClose: () => vo
   );
 }
 
-function StaffDialog({ staff, roles, projects, onClose, onSaved }: { staff: Staff | null; roles: { value: Role; label: string }[]; projects: Project[]; onClose: () => void; onSaved: (notice?: LinkNotice) => void }) {
+/** What the person will see after signing in, in plain words. */
+const ROLE_NOTES: Record<Role, string> = {
+  ADMIN: 'Full control: staff, leads, projects, bookings, payments, reports and settings.',
+  EMPLOYEE: 'Own tasks, calendar and daily work updates. No customer, sales or payment records.',
+  RECEPTIONIST: 'Everything an Employee has, plus registering enquiries and the enquiry QR. No sales or payments.',
+  SALESPERSON: 'Everything an Employee has, plus their own leads, follow-ups, visits, plots and booking requests.'
+};
+
+function AccountReadyDialog({ account, onClose }: { account: { name: string; email: string; role: string }; onClose: () => void }) {
+  const toast = useToast();
+  const address = `${window.location.origin}/login`;
+  const copy = async () => { await navigator.clipboard.writeText(`Gomata Vision CRM\nSign in: ${address}\nEmail: ${account.email}`); toast.show('Sign-in details copied'); };
+  return (
+    <Dialog title={`${account.name} can sign in now`} eyebrow="ACCOUNT CREATED" onClose={onClose}>
+      <p>Share these details and the password you chose. The {account.role} dashboard opens automatically.</p>
+      <label>Sign-in page<input readOnly value={address} onFocus={event => event.currentTarget.select()} /></label>
+      <label>Email<input readOnly value={account.email} onFocus={event => event.currentTarget.select()} /></label>
+      <div className="modal-actions"><button type="button" className="secondary" onClick={() => void copy()}><Copy />Copy details</button><button type="button" className="primary" onClick={onClose}>Done</button></div>
+    </Dialog>
+  );
+}
+
+function StaffDialog({ staff, roles, seats, projects, onSeatsChanged, onClose, onSaved }: { seats: Seat[]; onSeatsChanged: () => Promise<void>; staff: Staff | null; roles: { value: Role; label: string }[]; projects: Project[]; onClose: () => void; onSaved: (notice?: LinkNotice, ready?: { name: string; email: string; role: string }) => void }) {
   const { user } = useAuth();
   const toast = useToast();
   const [form, setForm] = useState({ name: staff?.name || '', email: staff?.email || '', phone: staff?.phone || '', role: (staff?.role || 'SALESPERSON') as Role, password: '', projectIds: staff?.project_ids || [] });
   const [busy, setBusy] = useState(false);
   const self = staff?.id === user?.id;
+  const seat = seats.find(item => item.role === form.role);
+  const roleLabel = roles.find(role => role.value === form.role)?.label || form.role;
+  // Only a new seat holder needs a free seat: a new account, or an active account moving to another role.
+  const needsSeat = Boolean(seat && seat.available < 1 && (!staff || (staff.active && staff.role !== form.role)));
+  const addSeat = async () => {
+    if (!seat) return;
+    setBusy(true);
+    try {
+      await api(`/licences/${form.role}`, { method: 'PATCH', body: JSON.stringify({ limit: seat.seat_limit + 1 }) });
+      await onSeatsChanged();
+      toast.show(`${roleLabel} seats: ${seat.seat_limit + 1}`);
+    } catch (error: any) { toast.show(error.message, 'error'); } finally { setBusy(false); }
+  };
   const toggleProject = (id: number) => setForm(current => ({ ...current, projectIds: current.projectIds.includes(id) ? current.projectIds.filter(item => item !== id) : [...current.projectIds, id] }));
   const save = async () => {
     setBusy(true);
@@ -59,22 +95,24 @@ function StaffDialog({ staff, roles, projects, onClose, onSaved }: { staff: Staf
       } else {
         const result = await api<{ setupLink?: string; setupExpiresAt?: string; emailed?: boolean }>('/staff', { method: 'POST', body: JSON.stringify(form) });
         toast.show('Staff member created');
-        onSaved(result.setupLink ? { title: `Account set-up link for ${form.name}`, link: result.setupLink, expiresAt: result.setupExpiresAt!, emailed: Boolean(result.emailed) } : undefined);
+        onSaved(result.setupLink ? { title: `Account set-up link for ${form.name}`, link: result.setupLink, expiresAt: result.setupExpiresAt!, emailed: Boolean(result.emailed) } : undefined, { name: form.name, email: form.email, role: roleLabel });
       }
     } catch (error: any) { toast.show(error.message, 'error'); } finally { setBusy(false); }
   };
   return (
-    <Dialog title={staff ? `Edit ${staff.name}` : 'Add staff member'} eyebrow="STAFF ACCOUNT" onClose={onClose}>
+    <Dialog title={staff ? `Edit ${staff.name}` : 'Add user'} eyebrow="STAFF ACCOUNT" onClose={onClose}>
       <div className="form-grid two">
         <label>Full name *<input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required minLength={2} /></label>
         <label>Email address *<input type="email" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} required /></label>
         <label>Phone<input inputMode="tel" value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} /></label>
         <label>Role *<select value={form.role} disabled={self} onChange={event => setForm({ ...form, role: event.target.value as Role })}>{roles.map(role => <option key={role.value} value={role.value}>{role.label}</option>)}</select>{self && <small>You cannot change your own role.</small>}</label>
-        {!staff && <label>Initial password<input type="password" autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder="Leave blank to send a set-up link" /><small>At least 10 characters with letters and numbers.</small></label>}
+        {!staff && <label>Password<input type="password" autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder="Choose a password" /><small>At least 10 characters with letters and numbers. Leave it blank to get a link where they choose their own.</small></label>}
       </div>
-      {!['SUPER_ADMIN','ADMIN'].includes(form.role) && projects.length > 0 && <fieldset><legend>Project access</legend><small>No selection means access to every project.</small><div className="step-selector">{projects.map(project => <label key={project.id} className={form.projectIds.includes(project.id) ? 'selected' : ''}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><ShieldCheck /><span>{project.name}</span></label>)}</div></fieldset>}
+      <div className="role-note"><span><strong>{roleLabel}:</strong> {ROLE_NOTES[form.role]}</span></div>
+      {needsSeat && <div className="role-note warn"><span>{seat!.seat_limit ? `All ${seat!.seat_limit} ${roleLabel} seats are in use.` : `There is no ${roleLabel} seat yet.`} Add a seat to continue.</span><button type="button" className="secondary" disabled={busy} onClick={() => void addSeat()}>Add 1 seat</button></div>}
+      {form.role === 'SALESPERSON' && projects.length > 0 && <fieldset><legend>Project access</legend><small>No selection means access to every project.</small><div className="step-selector">{projects.map(project => <label key={project.id} className={form.projectIds.includes(project.id) ? 'selected' : ''}><input type="checkbox" checked={form.projectIds.includes(project.id)} onChange={() => toggleProject(project.id)} /><ShieldCheck /><span>{project.name}</span></label>)}</div></fieldset>}
       {staff && <p className="muted">Changing the role, project access or email signs this person out of every device.</p>}
-      <div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button type="button" className="primary" disabled={busy || form.name.trim().length < 2 || !form.email} onClick={() => void save()}>{busy ? 'Saving…' : staff ? 'Save changes' : 'Create account'}</button></div>
+      <div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button type="button" className="primary" disabled={busy || needsSeat || form.name.trim().length < 2 || !form.email} onClick={() => void save()}>{busy ? 'Saving…' : staff ? 'Save changes' : 'Create account'}</button></div>
     </Dialog>
   );
 }
@@ -88,9 +126,13 @@ export function StaffPanel() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [editing, setEditing] = useState<Staff | null | 'new'>(null);
   const [notice, setNotice] = useState<LinkNotice | null>(null);
+  const [ready, setReady] = useState<{ name: string; email: string; role: string } | null>(null);
+  const [seats, setSeats] = useState<Seat[]>([]);
+  const loadSeats = async () => { setSeats((await api<{ limits: Seat[] }>('/licences')).limits); };
   const load = async () => {
     const result = await api<{ staff: Staff[]; roles: { value: Role; label: string }[] }>('/staff');
     setStaff(result.staff); setRoles(result.roles);
+    await loadSeats();
   };
   useEffect(() => {
     void load().catch(error => toast.show(error.message, 'error'));
@@ -120,8 +162,8 @@ export function StaffPanel() {
   return (
     <div className="staff-admin">
       <div className="staff-admin-head">
-        <p>{manage ? 'Create accounts, assign roles and projects, and control access. Every change is recorded in the audit log.' : 'Read-only view. Only administrators can change staff accounts.'}</p>
-        {manage && <button type="button" className="primary" onClick={() => setEditing('new')}><UserPlus />Add staff</button>}
+        <p>{manage ? 'Add a person, choose their role, and they sign in on the normal CRM login page. Channel partner logins are created under Channel Partners.' : 'Read-only view. Only administrators can change staff accounts.'}</p>
+        {manage && <button type="button" className="primary" onClick={() => setEditing('new')}><UserPlus />Add user</button>}
       </div>
       <div className="table-wrap"><table>
         <thead><tr><th>Name</th><th>Role</th><th>Projects</th><th>Status</th><th>Last sign-in</th>{manage && <th>Actions</th>}</tr></thead>
@@ -130,7 +172,7 @@ export function StaffPanel() {
           return <tr key={member.id}>
             <td><strong>{member.name}{member.id === user?.id ? ' (you)' : ''}</strong><small>{member.email}</small></td>
             <td>{member.role_label}<small>{member.open_leads} open lead{member.open_leads === 1 ? '' : 's'}{member.accepting_leads === false ? ' · not taking new leads' : ''}</small></td>
-            <td>{['SUPER_ADMIN','ADMIN'].includes(member.role) || !member.project_ids.length ? <span className="muted">All projects</span> : member.project_ids.map(id => projectName.get(id) || `#${id}`).join(', ')}</td>
+            <td>{member.role === 'ADMIN' || !member.project_ids.length ? <span className="muted">All projects</span> : member.project_ids.map(id => projectName.get(id) || `#${id}`).join(', ')}</td>
             <td><b className={`inventory-status ${member.active ? (locked ? 'blocked' : 'active') : 'cancelled'}`}>{member.active ? (locked ? 'Locked' : 'Active') : 'Deactivated'}</b><small>{member.active_sessions} active session{member.active_sessions === 1 ? '' : 's'}</small></td>
             <td>{member.last_login_at ? fmtDateTime(member.last_login_at) : <span className="muted">Never</span>}</td>
             {manage && <td><div className="row-actions">
@@ -145,7 +187,8 @@ export function StaffPanel() {
           </tr>;
         })}</tbody>
       </table></div>
-      {editing && <StaffDialog staff={editing === 'new' ? null : editing} roles={roles} projects={projects} onClose={() => setEditing(null)} onSaved={link => { setEditing(null); if (link) setNotice(link); void load(); }} />}
+      {editing && <StaffDialog staff={editing === 'new' ? null : editing} roles={roles} seats={seats} projects={projects} onSeatsChanged={loadSeats} onClose={() => setEditing(null)} onSaved={(link, account) => { setEditing(null); if (link) setNotice(link); else if (account) setReady(account); void load(); }} />}
+      {ready && <AccountReadyDialog account={ready} onClose={() => setReady(null)} />}
       {notice && <LinkDialog notice={notice} onClose={() => setNotice(null)} />}
     </div>
   );

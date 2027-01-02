@@ -9,6 +9,7 @@ import { registerInsightRoutes } from './insights.js';
 import { registerPipelineStageRoutes } from './pipeline.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerLicenceRoutes } from './routes/licences.js';
+import { registerPersonalDashboardRoutes } from './routes/personal-dashboard.js';
 import { registerStaffRoutes } from './routes/staff.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerPartnerPortalRoutes } from './routes/partner-portal.js';
@@ -53,6 +54,7 @@ export function createApp(db: Db) {
   registerPartnerPortalRoutes(app, db);
   registerStaffRoutes(app, db);
   registerLicenceRoutes(app,db);
+  registerPersonalDashboardRoutes(app, db);
   registerLeadRoutes(app, db);
   registerActivityRoutes(app, db);
   registerGrowthRoutes(app, db);

@@ -17,6 +17,9 @@ export const LEAD_SOURCE_OPTIONS: ReadonlyArray<{ value: LeadSource; label: stri
   { value: 'OTHER', label: 'Others' }
 ];
 
+/** Readable name of a lead source, the same on every screen. */
+export const leadSourceLabel = (value: string) => LEAD_SOURCE_OPTIONS.find(option => option.value === value)?.label || value;
+
 export type LeadFormData = {
   name: string;
   address: string;

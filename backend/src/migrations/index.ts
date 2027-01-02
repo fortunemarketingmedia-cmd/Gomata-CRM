@@ -6,12 +6,13 @@ import { migration001 } from './001_baseline.js';
 import { migration002 } from './002_phase1_security.js';
 import { migration004 } from './004_licences.js';
 import { migration003 } from './003_phase2_workflows.js';
+import { migration005 } from './005_retire_super_admin.js';
 
 /**
  * Ordered list of every migration. Append new migrations here; never edit or
  * reorder an existing entry once it has been applied anywhere.
  */
-export const migrations: Migration[] = [migration001, migration002, migration003, migration004];
+export const migrations: Migration[] = [migration001, migration002, migration003, migration004, migration005];
 
 /** Arbitrary constant shared by every process that may run migrations. */
 const MIGRATION_LOCK_KEY = 72_031_001;
@@ -61,7 +62,8 @@ export async function runMigrations(db: Db, log: (message: string) => void = () 
       try {
         await client.query("SET LOCAL lock_timeout = '30s'");
         if (migration.version === '004') {
-          await client.query("SELECT set_config('gomata.legacy_gre_role',$1,true),set_config('gomata.legacy_admin_mapping',$2,true)", [process.env.LEGACY_GRE_ROLE || '',process.env.LEGACY_ADMIN_MAPPING || '']);
+          // Both admin mappings end as Admin once 005 has run, so only the GRE choice still needs an explicit decision.
+          await client.query("SELECT set_config('gomata.legacy_gre_role',$1,true),set_config('gomata.legacy_admin_mapping',$2,true)", [process.env.LEGACY_GRE_ROLE || '',process.env.LEGACY_ADMIN_MAPPING || 'ALL']);
         }
         for (const statement of migration.statements) await client.query(statement);
         await client.query(

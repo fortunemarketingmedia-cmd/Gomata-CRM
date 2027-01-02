@@ -53,7 +53,7 @@ async function login(
     });
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.user.role, 'SUPER_ADMIN');
+  assert.equal(response.body.user.role, 'ADMIN');
 
   return response.body.user as TestUser;
 }

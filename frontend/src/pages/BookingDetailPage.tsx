@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, Check, Download, FileSpreadsheet, History, Plus, RotateCcw, Upload, X } from '../icons';
 import { api, fmtDate, fmtDateTime } from '../lib/api';
 import { useToast } from '../components/Toast';
@@ -21,7 +21,7 @@ type Booking={id:number;plot_id:number;plot_number:string;project_name:string;cu
 type Data={booking:Booking;steps:Step[];payments:Payment[];refunds:Refund[];events:Event[];documents:Doc[];commissions:Commission[];commissionEligibility:{eligible:boolean;reason:string};permissions:{manage:boolean;reverse:boolean;record:boolean}};
 
 export function BookingDetailPage(){
-  const{id}=useParams();const[data,setData]=useState<Data|null>(null);const[modal,setModal]=useState<null|'payment'|'upload'|'cancel'|'refund'|{reverse:Payment}>(null);const toast=useToast();const{can}=useAuth();const load=()=>api<Data>(`/inventory/bookings/${id}`).then(setData).catch((e:any)=>toast.show(e.message,'error'));useEffect(()=>{void load()},[id]);
+  const{id}=useParams();const[data,setData]=useState<Data|null>(null);const[modal,setModal]=useState<null|'payment'|'upload'|'cancel'|'refund'|{reverse:Payment}>(null);const toast=useToast();const{can}=useAuth();const nav=useNavigate();const load=()=>api<Data>(`/inventory/bookings/${id}`).then(setData).catch((e:any)=>{toast.show(e.message,'error');if(!data)nav('/inventory')});useEffect(()=>{void load()},[id]);
   if(!data)return <div className="loading">Loading client onboarding…</div>;
   const b=data.booking,cancelled=b.status==='CANCELLED',done=()=>{setModal(null);void load()};
   const updateStep=async(s:Step,status:string)=>{try{await api(`/inventory/booking-steps/${s.id}`,{method:'PATCH',body:JSON.stringify({status,notes:s.notes||''})});toast.show(`${s.label} updated`);void load()}catch(e:any){toast.show(e.message,'error')}};

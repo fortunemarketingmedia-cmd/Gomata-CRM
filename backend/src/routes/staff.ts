@@ -8,7 +8,7 @@ import { hashPassword, passwordSchema, randomToken } from '../security/passwords
 import { ROLES, ROLE_LABELS, type Role } from '../security/permissions.js';
 import { recordAudit } from '../services/audit.js';
 import { mailConfigured, sendMail } from '../services/mailer.js';
-import { issuePasswordToken } from './auth.js';
+import { assertLoginEmailFree, issuePasswordToken } from './auth.js';
 import { config } from '../config.js';
 
 const phone = z.string().trim().max(20).refine(value => !value || /^\+?[0-9]{10,15}$/.test(value.replace(/[\s-]/g, '')), 'Enter a valid 10–15 digit phone number').default('');
@@ -57,7 +57,7 @@ async function setProjects(db: Db, userId: number, ids: number[], grantedBy: num
 }
 
 async function activeAdminCount(db: Db, excludingId?: number) {
-  return Number((await db.query<{ count: number }>("SELECT COUNT(*)::int count FROM users WHERE role='SUPER_ADMIN' AND active=TRUE AND id<>$1", [excludingId || 0])).rows[0].count);
+  return Number((await db.query<{ count: number }>("SELECT COUNT(*)::int count FROM users WHERE role='ADMIN' AND active=TRUE AND id<>$1", [excludingId || 0])).rows[0].count);
 }
 
 /**
@@ -65,26 +65,20 @@ async function activeAdminCount(db: Db, excludingId?: number) {
  * role, project access, password or active state signs them out everywhere.
  */
 export function registerStaffRoutes(app: Express, db: Db) {
-  app.get('/api/staff', asyncRoute(async (req, res) => {
-    const staff = (await db.query(`SELECT ${STAFF_COLUMNS} FROM users u ${req.user!.role === 'SUPER_ADMIN' ? '' : "WHERE u.role NOT IN ('SUPER_ADMIN','ADMIN')"} ORDER BY u.active DESC, u.name`)).rows.map(present);
-    res.json({ staff, roles: ROLES.filter(role=>req.user!.role==='SUPER_ADMIN'||!['SUPER_ADMIN','ADMIN'].includes(role)).map(role => ({ value: role, label: ROLE_LABELS[role] })) });
+  app.get('/api/staff', asyncRoute(async (_req, res) => {
+    const staff = (await db.query(`SELECT ${STAFF_COLUMNS} FROM users u ORDER BY u.active DESC, u.name`)).rows.map(present);
+    res.json({ staff, roles: ROLES.map(role => ({ value: role, label: ROLE_LABELS[role] })) });
   }));
 
-  app.use('/api/staff/:id', asyncRoute(async (req,res,next) => {
-    if(req.user!.role==='SUPER_ADMIN') return next();
-    const target=(await db.query('SELECT role FROM users WHERE id=$1',[req.params.id])).rows[0];
-    if(!target||['SUPER_ADMIN','ADMIN'].includes(target.role)) return res.status(404).json({error:'Staff member not found'});
-    next();
-  }));
   app.get('/api/staff/:id', asyncRoute(async (req, res) => res.json({ staff: await loadStaff(db, String(req.params.id)) })));
 
   app.post('/api/staff', asyncRoute(async (req, res) => {
     const input = parse(createSchema, req.body);
-    if(req.user!.role!=='SUPER_ADMIN' && ['ADMIN','SUPER_ADMIN'].includes(input.role)) throw new HttpError(403,'Only a Super Admin can manage administrators');
     await assertProjectsExist(db, input.projectIds);
     if ((await db.query('SELECT 1 FROM users WHERE LOWER(email)=LOWER($1)', [input.email])).rows[0]) {
       throw new HttpError(409, 'A staff account with this email already exists', 'DUPLICATE');
     }
+    await assertLoginEmailFree(db, input.email, 'staff');
     const password = input.password || randomToken().token; // unusable until the setup link is used
     const created = await transaction(db, async client => {
       const user = (await client.query<{ id: number }>(
@@ -112,25 +106,24 @@ export function registerStaffRoutes(app: Express, db: Db) {
   app.patch('/api/staff/:id', asyncRoute(async (req, res) => {
     const id = Number(req.params.id);
     const input = parse(updateSchema, req.body);
-    if(req.user!.role!=='SUPER_ADMIN' && input.role && ['ADMIN','SUPER_ADMIN'].includes(input.role)) throw new HttpError(403,'Only a Super Admin can manage administrators');
     const current = (await db.query<any>('SELECT * FROM users WHERE id=$1', [id])).rows[0];
     if (!current) throw notFound('Staff member not found');
     if (input.role && input.role !== current.role) {
       if (id === req.user!.id) throw badRequest('You cannot change your own role');
-      if (current.role === 'SUPER_ADMIN' && current.active && (await activeAdminCount(db, id)) === 0) throw badRequest('At least one active administrator is required');
+      if (current.role === 'ADMIN' && current.active && (await activeAdminCount(db, id)) === 0) throw badRequest('At least one active administrator is required');
     }
     if (input.email && input.email !== current.email.toLowerCase()
       && (await db.query('SELECT 1 FROM users WHERE LOWER(email)=LOWER($1) AND id<>$2', [input.email, id])).rows[0]) {
       throw new HttpError(409, 'A staff account with this email already exists', 'DUPLICATE');
     }
+    if (input.email && input.email !== current.email.toLowerCase()) await assertLoginEmailFree(db, input.email, 'staff');
     if (input.projectIds) await assertProjectsExist(db, input.projectIds);
     const before = await loadStaff(db, id);
     const roleChanged = Boolean(input.role && input.role !== current.role);
     const projectsChanged = Boolean(input.projectIds && [...new Set(input.projectIds)].sort().join(',') !== before.project_ids.slice().sort().join(','));
     const emailChanged = Boolean(input.email && input.email !== current.email.toLowerCase());
     const revoked = await transaction(db, async client => {
-      const locked=(await client.query('SELECT role FROM users WHERE id=$1 FOR UPDATE',[id])).rows[0];
-      if(!locked|| (req.user!.role!=='SUPER_ADMIN'&&['ADMIN','SUPER_ADMIN'].includes(locked.role)))throw notFound('Staff member not found');
+      if (!(await client.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [id])).rows[0]) throw notFound('Staff member not found');
       await client.query(
         'UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),phone=COALESCE($3,phone),role=COALESCE($4,role),accepting_leads=COALESCE($6,accepting_leads),updated_at=CURRENT_TIMESTAMP WHERE id=$5',
         [input.name ?? null, input.email ?? null, input.phone !== undefined ? input.phone.replace(/[\s-]/g, '') : null, input.role ?? null, id, input.acceptingLeads ?? null]
@@ -155,10 +148,9 @@ export function registerStaffRoutes(app: Express, db: Db) {
     const current = (await db.query<any>('SELECT id,role,active FROM users WHERE id=$1', [id])).rows[0];
     if (!current) throw notFound('Staff member not found');
     if (!current.active) return res.json({ staff: await loadStaff(db, id), sessionsRevoked: 0 });
-    if (current.role === 'SUPER_ADMIN' && (await activeAdminCount(db, id)) === 0) throw badRequest('At least one active administrator is required');
+    if (current.role === 'ADMIN' && (await activeAdminCount(db, id)) === 0) throw badRequest('At least one active administrator is required');
     const revoked = await transaction(db, async client => {
-      const locked=(await client.query('SELECT role FROM users WHERE id=$1 FOR UPDATE',[id])).rows[0];
-      if(!locked|| (req.user!.role!=='SUPER_ADMIN'&&['ADMIN','SUPER_ADMIN'].includes(locked.role)))throw notFound('Staff member not found');
+      if (!(await client.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [id])).rows[0]) throw notFound('Staff member not found');
       await client.query('UPDATE users SET active=FALSE,deactivated_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1', [id]);
       await client.query('DELETE FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL', [id]);
       const count = await revokeUserSessions(client, id);
